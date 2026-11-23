@@ -1,0 +1,17 @@
+{
+  "name": "FormWerk — Fitness Coaching SaaS",
+  "short_name": "FormWerk",
+  "description": "Professionelle Fitness-Coaching-Plattform für Personal Trainer und Athleten.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#059669",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

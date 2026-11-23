@@ -1,0 +1,243 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account profile containing PII, role, status, and trainer relationship.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 200 },
+        "displayName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "username": { "type": "string", "minLength": 2, "maxLength": 40, "pattern": "^[a-zA-Z0-9_.-]+$" },
+        "role": { "type": "string", "enum": ["trainer", "athlete", "admin"] },
+        "status": { "type": "string", "enum": ["active", "blocked"] },
+        "trainerId": { "type": "string", "maxLength": 128 },
+        "specialtyOrGoal": { "type": "string", "maxLength": 160 },
+        "bio": { "type": "string", "maxLength": 500 },
+        "language": { "type": "string", "enum": ["de", "en", "pt"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "username", "role", "status", "language", "createdAt", "updatedAt"]
+    },
+    "UserDirectoryEntry": {
+      "title": "UserDirectoryEntry",
+      "description": "Public discovery card without raw email PII; supports lookup by usernameLower or SHA-256 emailHash.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "username": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "usernameLower": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "emailHash": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "role": { "type": "string", "enum": ["trainer", "athlete", "admin"] },
+        "status": { "type": "string", "enum": ["active", "blocked"] },
+        "trainerId": { "type": "string", "maxLength": 128 },
+        "specialtyOrGoal": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "username", "usernameLower", "emailHash", "role", "status", "createdAt", "updatedAt"]
+    },
+    "ClientRosterEntry": {
+      "title": "ClientRosterEntry",
+      "description": "Trainer-managed athlete/client record with coaching goals and linkage.",
+      "type": "object",
+      "properties": {
+        "trainerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "athleteUid": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "goal": { "type": "string", "maxLength": 160 },
+        "notes": { "type": "string", "maxLength": 600 },
+        "targetSessionsPerWeek": { "type": "integer" },
+        "status": { "type": "string", "enum": ["active", "paused"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["trainerId", "name", "goal", "targetSessionsPerWeek", "status", "createdAt", "updatedAt"]
+    },
+    "WorkoutPlan": {
+      "title": "WorkoutPlan",
+      "description": "Assigned workout session containing exercises, sets, reps, load, rest, and schedule date.",
+      "type": "object",
+      "properties": {
+        "trainerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "athleteId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "athleteName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 600 },
+        "muscleGroup": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "scheduledDate": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "maxLength": 10 },
+        "status": { "type": "string", "enum": ["planned", "in_progress", "completed"] },
+        "exercises": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["trainerId", "athleteId", "athleteName", "title", "muscleGroup", "scheduledDate", "status", "exercises", "createdAt", "updatedAt"]
+    },
+    "WorkoutLog": {
+      "title": "WorkoutLog",
+      "description": "Completed exercise log recording actual load, reps, sets, and volume for progression tracking.",
+      "type": "object",
+      "properties": {
+        "athleteId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "trainerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workoutId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workoutTitle": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "exerciseName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "setsCompleted": { "type": "integer" },
+        "repsCompleted": { "type": "integer" },
+        "loadKg": { "type": "number" },
+        "volumeKg": { "type": "number" },
+        "loggedDate": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "maxLength": 10 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["athleteId", "trainerId", "workoutId", "workoutTitle", "exerciseName", "setsCompleted", "repsCompleted", "loadKg", "volumeKg", "loggedDate", "createdAt"]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "Private 1-on-1 chat thread between two platform users.",
+      "type": "object",
+      "properties": {
+        "userAId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userBId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userAName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "userBName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "userARole": { "type": "string", "enum": ["trainer", "athlete", "admin"] },
+        "userBRole": { "type": "string", "enum": ["trainer", "athlete", "admin"] },
+        "lastMessage": { "type": "string", "maxLength": 400 },
+        "lastSenderId": { "type": "string", "maxLength": 128 },
+        "unreadForA": { "type": "integer" },
+        "unreadForB": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userAId", "userBId", "userAName", "userBName", "userARole", "userBRole", "unreadForA", "unreadForB", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Individual message within a private conversation.",
+      "type": "object",
+      "properties": {
+        "conversationId": { "type": "string", "minLength": 1, "maxLength": 260 },
+        "senderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recipientId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["conversationId", "senderId", "recipientId", "senderName", "text", "createdAt"]
+    },
+    "ActivityEvent": {
+      "title": "ActivityEvent",
+      "description": "Audit/activity feed entry visible to relevant trainer and athlete.",
+      "type": "object",
+      "properties": {
+        "actorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "trainerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "athleteId": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["workout_created", "workout_completed", "exercise_logged", "client_connected"] },
+        "summary": { "type": "string", "minLength": 2, "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorId", "trainerId", "type", "summary", "createdAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Authoritative admin membership marker.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "grantedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "grantedAt"]
+    },
+    "AppNotification": {
+      "title": "AppNotification",
+      "description": "Real-time user notification for workout assignments, workout logs, and incoming messages.",
+      "type": "object",
+      "properties": {
+        "recipientId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "type": { "type": "string", "enum": ["workout_assigned", "message_received", "workout_logged", "workout_completed"] },
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "body": { "type": "string", "minLength": 2, "maxLength": 300 },
+        "targetView": { "type": "string", "enum": ["overview", "workouts", "calendar", "messages", "library"] },
+        "referenceId": { "type": "string", "maxLength": 128 },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["recipientId", "senderId", "senderName", "type", "title", "body", "targetView", "read", "createdAt", "updatedAt"]
+    },
+    "LibraryExercise": {
+      "title": "LibraryExercise",
+      "description": "Trainer-created custom exercise entry supplementing the built-in exercise catalog.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "muscleGroup": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "equipment": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "difficulty": { "type": "string", "enum": ["Anfänger", "Fortgeschritten", "Profi"] },
+        "description": { "type": "string", "minLength": 5, "maxLength": 600 },
+        "instructions": { "type": "array" },
+        "videoUrl": { "type": "string", "minLength": 10, "maxLength": 300 },
+        "defaultSets": { "type": "integer" },
+        "defaultReps": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "defaultRestSec": { "type": "integer" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "muscleGroup", "equipment", "difficulty", "description", "instructions", "videoUrl", "defaultSets", "defaultReps", "defaultRestSec", "createdBy", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user account documents containing email PII and account role/status."
+    },
+    "/userDirectory/{userId}": {
+      "schema": { "$ref": "#/entities/UserDirectoryEntry" },
+      "description": "Non-PII discovery directory indexed by usernameLower and SHA-256 emailHash."
+    },
+    "/clients/{clientId}": {
+      "schema": { "$ref": "#/entities/ClientRosterEntry" },
+      "description": "Trainer client roster entries."
+    },
+    "/workouts/{workoutId}": {
+      "schema": { "$ref": "#/entities/WorkoutPlan" },
+      "description": "Personalized workout plans assigned by trainers to athletes."
+    },
+    "/workoutLogs/{logId}": {
+      "schema": { "$ref": "#/entities/WorkoutLog" },
+      "description": "Logged exercise execution records for athlete progress charts and history."
+    },
+    "/conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/Conversation" },
+      "description": "Private 1-on-1 conversations between two users."
+    },
+    "/conversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Messages belonging to a private 1-on-1 conversation."
+    },
+    "/activities/{activityId}": {
+      "schema": { "$ref": "#/entities/ActivityEvent" },
+      "description": "Training activity history visible to involved trainer and athlete."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Admin role grant documents."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/AppNotification" },
+      "description": "Per-recipient notifications for workout assignments, workout logs, and direct messages."
+    },
+    "/exercises/{exerciseId}": {
+      "schema": { "$ref": "#/entities/LibraryExercise" },
+      "description": "Custom exercises added by trainers to the exercise library."
+    }
+  }
+}
