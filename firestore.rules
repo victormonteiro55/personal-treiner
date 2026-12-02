@@ -8,7 +8,7 @@ service cloud.firestore {
     }
 
     // ---------------------------------------------------------
-    // Global Hardened Primitives
+    // Global Hardened Primitives & Tiered Identity Helpers
     // ---------------------------------------------------------
     function isSignedIn() {
       return request.auth != null;
@@ -41,9 +41,67 @@ service cloud.firestore {
         || (isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
     }
 
+    function userExists(uid) {
+      return exists(/databases/$(database)/documents/users/$(uid));
+    }
+
+    function userData(uid) {
+      return get(/databases/$(database)/documents/users/$(uid)).data;
+    }
+
+    function dirExists(uid) {
+      return exists(/databases/$(database)/documents/userDirectory/$(uid));
+    }
+
+    function dirData(uid) {
+      return get(/databases/$(database)/documents/userDirectory/$(uid)).data;
+    }
+
     function isNotBlocked() {
-      return !exists(/databases/$(database)/documents/users/$(request.auth.uid))
-        || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status != 'blocked';
+      return !userExists(request.auth.uid)
+        || userData(request.auth.uid).status != 'blocked';
+    }
+
+    function isTrainer() {
+      return isSignedIn()
+        && userExists(request.auth.uid)
+        && userData(request.auth.uid).status == 'active'
+        && userData(request.auth.uid).role == 'trainer';
+    }
+
+    function isAthlete() {
+      return isSignedIn()
+        && userExists(request.auth.uid)
+        && userData(request.auth.uid).status == 'active'
+        && userData(request.auth.uid).role == 'athlete';
+    }
+
+    function isValidTrainerRef(tid) {
+      return tid == ''
+        || (
+          isValidId(tid)
+          && dirExists(tid)
+          && dirData(tid).role == 'trainer'
+          && dirData(tid).status == 'active'
+        );
+    }
+
+    // An athlete is linked to trainerId if:
+    // (a) the athlete's profile explicitly sets trainerId == trainerId, OR
+    // (b) the athlete is not currently bound to another trainer and has a deterministic roster entry.
+    function isLinkedAthlete(trainerId, athleteId) {
+      return isValidId(trainerId)
+        && isValidId(athleteId)
+        && userExists(athleteId)
+        && userData(athleteId).role == 'athlete'
+        && userData(athleteId).status == 'active'
+        && (
+          ('trainerId' in userData(athleteId) && userData(athleteId).trainerId == trainerId)
+          || (
+            (!('trainerId' in userData(athleteId)) || userData(athleteId).trainerId == '')
+            && exists(/databases/$(database)/documents/clients/$(trainerId + '_' + athleteId))
+          )
+        );
     }
 
     function isValidDateString(d) {
@@ -123,12 +181,29 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidWorkoutTemplate(data) {
+      return data.keys().hasAll(['trainerId', 'title', 'muscleGroup', 'exercises', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['trainerId', 'title', 'description', 'muscleGroup', 'targetLevel', 'estimatedDurationMin', 'exercises', 'createdAt', 'updatedAt'])
+        && isValidId(data.trainerId)
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 120
+        && (!('description' in data) || (data.description is string && data.description.size() <= 600))
+        && data.muscleGroup is string && data.muscleGroup.size() >= 2 && data.muscleGroup.size() <= 60
+        && (!('targetLevel' in data) || data.targetLevel in ['Anfänger', 'Fortgeschritten', 'Profi'])
+        && (!('estimatedDurationMin' in data) || (data.estimatedDurationMin is int && data.estimatedDurationMin >= 10 && data.estimatedDurationMin <= 240))
+        && data.exercises is list && data.exercises.size() >= 1 && data.exercises.size() <= 30
+        && data.exercises[0] is map
+        && data.exercises[0].name is string && data.exercises[0].name.size() >= 1 && data.exercises[0].name.size() <= 100
+        && data.exercises[0].sets is int && data.exercises[0].sets >= 1 && data.exercises[0].sets <= 20
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidWorkoutLog(data) {
-      return data.keys().hasAll(['athleteId', 'trainerId', 'workoutId', 'workoutTitle', 'exerciseName', 'setsCompleted', 'repsCompleted', 'loadKg', 'volumeKg', 'loggedDate', 'createdAt'])
+      return data.keys().hasAll(['athleteId', 'workoutTitle', 'exerciseName', 'setsCompleted', 'repsCompleted', 'loadKg', 'volumeKg', 'loggedDate', 'createdAt'])
         && data.keys().hasOnly(['athleteId', 'trainerId', 'workoutId', 'workoutTitle', 'exerciseName', 'setsCompleted', 'repsCompleted', 'loadKg', 'volumeKg', 'loggedDate', 'notes', 'createdAt'])
         && isValidId(data.athleteId)
-        && isValidId(data.trainerId)
-        && isValidId(data.workoutId)
+        && (!('trainerId' in data) || isValidId(data.trainerId))
+        && (!('workoutId' in data) || isValidId(data.workoutId))
         && data.workoutTitle is string && data.workoutTitle.size() >= 1 && data.workoutTitle.size() <= 120
         && data.exerciseName is string && data.exerciseName.size() >= 1 && data.exerciseName.size() <= 100
         && data.setsCompleted is int && data.setsCompleted >= 0 && data.setsCompleted <= 30
@@ -138,6 +213,24 @@ service cloud.firestore {
         && isValidDateString(data.loggedDate)
         && (!('notes' in data) || (data.notes is string && data.notes.size() <= 300))
         && data.createdAt is timestamp;
+    }
+
+    function isValidTrainingSession(data) {
+      return data.keys().hasAll(['userId', 'title', 'muscleGroup', 'sessionDate', 'exercises', 'totalVolumeKg', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'userName', 'title', 'muscleGroup', 'sessionDate', 'notes', 'exercises', 'totalVolumeKg', 'createdAt', 'updatedAt'])
+        && isValidId(data.userId)
+        && (!('userName' in data) || (data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 80))
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 120
+        && data.muscleGroup is string && data.muscleGroup.size() >= 2 && data.muscleGroup.size() <= 60
+        && isValidDateString(data.sessionDate)
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 600))
+        && data.exercises is list && data.exercises.size() >= 1 && data.exercises.size() <= 30
+        && data.exercises[0] is map
+        && data.exercises[0].name is string && data.exercises[0].name.size() >= 1 && data.exercises[0].name.size() <= 100
+        && data.exercises[0].sets is int && data.exercises[0].sets >= 1 && data.exercises[0].sets <= 20
+        && (data.totalVolumeKg is int || data.totalVolumeKg is float) && data.totalVolumeKg >= 0 && data.totalVolumeKg <= 500000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
     }
 
     function isValidConversation(data) {
@@ -158,15 +251,98 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidChatAttachment(att) {
+      return att is map
+        && att.keys().hasAll(['kind', 'fileName', 'mimeType', 'sizeBytes'])
+        && att.keys().hasOnly(['kind', 'url', 'mediaId', 'chunkCount', 'fileName', 'mimeType', 'sizeBytes', 'storagePath'])
+        && att.kind in ['image', 'pdf', 'video']
+        && att.fileName is string && att.fileName.size() >= 3 && att.fileName.size() <= 140
+        && att.mimeType is string
+        && (
+          (att.kind == 'image' && att.mimeType in ['image/jpeg', 'image/png', 'image/webp'])
+          || (att.kind == 'pdf' && att.mimeType == 'application/pdf')
+          || (att.kind == 'video' && att.mimeType in ['video/mp4', 'video/webm', 'video/quicktime'])
+        )
+        && att.sizeBytes is int && att.sizeBytes >= 1
+        && (
+          (att.kind == 'image' && att.sizeBytes <= 52428800)
+          || (att.kind == 'pdf' && att.sizeBytes <= 52428800)
+          || (att.kind == 'video' && att.sizeBytes <= 52428800)
+        )
+        && (
+          (
+            'mediaId' in att
+            && 'chunkCount' in att
+            && isValidId(att.mediaId)
+            && att.chunkCount is int
+            && att.chunkCount >= 1
+            && att.chunkCount <= 100
+          )
+          || (
+            'url' in att
+            && att.url is string
+            && att.url.size() >= 10
+            && att.url.size() <= 1000
+            && (
+              att.url.matches('^https://.*')
+              || att.url.matches('^/api/chat-media/[a-zA-Z0-9_\\-]+/[a-zA-Z0-9_\\-]+/[a-zA-Z0-9][a-zA-Z0-9._\\-]+$')
+            )
+          )
+        )
+        && (
+          !('url' in att)
+          || (
+            att.url is string
+            && att.url.size() >= 10
+            && att.url.size() <= 1000
+            && (
+              att.url.matches('^https://.*')
+              || att.url.matches('^/api/chat-media/[a-zA-Z0-9_\\-]+/[a-zA-Z0-9_\\-]+/[a-zA-Z0-9][a-zA-Z0-9._\\-]+$')
+            )
+          )
+        )
+        && (!('storagePath' in att) || (att.storagePath is string && att.storagePath.size() >= 5 && att.storagePath.size() <= 360));
+    }
+
+    function isValidChatMediaChunk(data, convId, chunkId) {
+      return data.keys().hasAll(['mediaId', 'conversationId', 'senderId', 'recipientId', 'chunkIndex', 'totalChunks', 'mimeType', 'data', 'createdAt'])
+        && data.keys().hasOnly(['mediaId', 'conversationId', 'senderId', 'recipientId', 'chunkIndex', 'totalChunks', 'mimeType', 'data', 'createdAt'])
+        && isValidId(data.mediaId)
+        && data.conversationId == convId
+        && isValidId(data.senderId)
+        && isValidId(data.recipientId)
+        && data.senderId != data.recipientId
+        && data.chunkIndex is int && data.chunkIndex >= 0 && data.chunkIndex < 100
+        && data.totalChunks is int && data.totalChunks >= 1 && data.totalChunks <= 100
+        && data.chunkIndex < data.totalChunks
+        && chunkId == data.mediaId + '_' + string(data.chunkIndex)
+        && data.mimeType in ['image/jpeg', 'image/png', 'image/webp', 'application/pdf', 'video/mp4', 'video/webm', 'video/quicktime']
+        && data.data is string && data.data.size() >= 1 && data.data.size() <= 900000
+        && data.createdAt is timestamp;
+    }
+
     function isValidChatMessage(data, convId) {
       return data.keys().hasAll(['conversationId', 'senderId', 'recipientId', 'senderName', 'text', 'createdAt'])
-        && data.keys().hasOnly(['conversationId', 'senderId', 'recipientId', 'senderName', 'text', 'createdAt'])
+        && data.keys().hasOnly(['conversationId', 'senderId', 'recipientId', 'senderName', 'text', 'attachment', 'deletedForEveryone', 'deletedAt', 'deletedForUsers', 'createdAt'])
         && data.conversationId == convId
         && isValidId(data.senderId)
         && isValidId(data.recipientId)
         && data.senderId != data.recipientId
         && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 80
-        && data.text is string && data.text.size() >= 1 && data.text.size() <= 2000
+        && data.text is string && data.text.size() <= 2000
+        && ((data.text.size() >= 1 || 'attachment' in data) || ('deletedForEveryone' in data && data.deletedForEveryone == true))
+        && (!('attachment' in data) || isValidChatAttachment(data.attachment))
+        && (!('deletedForEveryone' in data) || data.deletedForEveryone is bool)
+        && (!('deletedAt' in data) || data.deletedAt is timestamp)
+        && (
+          !('deletedForUsers' in data)
+          || (
+            data.deletedForUsers is list
+            && data.deletedForUsers.size() <= 2
+            && (data.deletedForUsers.size() == 0 || isValidId(data.deletedForUsers[0]))
+            && (data.deletedForUsers.size() <= 1 || isValidId(data.deletedForUsers[1]))
+          )
+        )
         && data.createdAt is timestamp;
     }
 
@@ -216,6 +392,65 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidNutritionLog(data) {
+      return data.keys().hasAll(['athleteId', 'loggedDate', 'mealType', 'foodName', 'calories', 'proteinG', 'carbsG', 'fatG', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['athleteId', 'trainerId', 'loggedDate', 'mealType', 'foodName', 'calories', 'proteinG', 'carbsG', 'fatG', 'notes', 'createdAt', 'updatedAt'])
+        && isValidId(data.athleteId)
+        && (!('trainerId' in data) || isValidId(data.trainerId))
+        && isValidDateString(data.loggedDate)
+        && data.mealType in ['breakfast', 'lunch', 'dinner', 'snack', 'pre_post_workout']
+        && data.foodName is string && data.foodName.size() >= 1 && data.foodName.size() <= 120
+        && (data.calories is int || data.calories is float) && data.calories >= 0 && data.calories <= 10000
+        && (data.proteinG is int || data.proteinG is float) && data.proteinG >= 0 && data.proteinG <= 1000
+        && (data.carbsG is int || data.carbsG is float) && data.carbsG >= 0 && data.carbsG <= 1500
+        && (data.fatG is int || data.fatG is float) && data.fatG >= 0 && data.fatG <= 1000
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 300))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNutritionTarget(data, targetAthleteId) {
+      return data.keys().hasAll(['athleteId', 'dailyCalories', 'trainingDayBonusCalories', 'proteinG', 'carbsG', 'fatG', 'updatedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['athleteId', 'trainerId', 'dailyCalories', 'trainingDayBonusCalories', 'proteinG', 'carbsG', 'fatG', 'waterTargetMl', 'updatedBy', 'createdAt', 'updatedAt'])
+        && data.athleteId == targetAthleteId
+        && isValidId(data.athleteId)
+        && (!('trainerId' in data) || isValidId(data.trainerId))
+        && data.dailyCalories is int && data.dailyCalories >= 800 && data.dailyCalories <= 8000
+        && data.trainingDayBonusCalories is int && data.trainingDayBonusCalories >= 0 && data.trainingDayBonusCalories <= 2000
+        && data.proteinG is int && data.proteinG >= 0 && data.proteinG <= 1000
+        && data.carbsG is int && data.carbsG >= 0 && data.carbsG <= 1500
+        && data.fatG is int && data.fatG >= 0 && data.fatG <= 1000
+        && (!('waterTargetMl' in data) || (data.waterTargetMl is int && data.waterTargetMl >= 1000 && data.waterTargetMl <= 8000))
+        && isValidId(data.updatedBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWaterLog(data) {
+      return data.keys().hasAll(['athleteId', 'loggedDate', 'amountMl', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['athleteId', 'trainerId', 'loggedDate', 'amountMl', 'note', 'createdAt', 'updatedAt'])
+        && isValidId(data.athleteId)
+        && (!('trainerId' in data) || isValidId(data.trainerId))
+        && isValidDateString(data.loggedDate)
+        && data.amountMl is int && data.amountMl >= 50 && data.amountMl <= 5000
+        && (!('note' in data) || (data.note is string && data.note.size() <= 120))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBodyMetricLog(data) {
+      return data.keys().hasAll(['athleteId', 'loggedDate', 'weightKg', 'bodyFatPct', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['athleteId', 'trainerId', 'loggedDate', 'weightKg', 'bodyFatPct', 'note', 'createdAt', 'updatedAt'])
+        && isValidId(data.athleteId)
+        && (!('trainerId' in data) || isValidId(data.trainerId))
+        && isValidDateString(data.loggedDate)
+        && (data.weightKg is int || data.weightKg is float) && data.weightKg >= 20 && data.weightKg <= 350
+        && (data.bodyFatPct is int || data.bodyFatPct is float) && data.bodyFatPct >= 3 && data.bodyFatPct <= 70
+        && (!('note' in data) || (data.note is string && data.note.size() <= 120))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // ---------------------------------------------------------
     // 1. Private User Profiles (/users/{userId}) - PII Isolated
     // ---------------------------------------------------------
@@ -234,6 +469,7 @@ service cloud.firestore {
             isOwner(userId)
             && incoming().role in ['trainer', 'athlete']
             && incoming().status == 'active'
+            && (!('trainerId' in incoming()) || (incoming().role == 'athlete' && isValidTrainerRef(incoming().trainerId)))
           )
         );
 
@@ -251,6 +487,13 @@ service cloud.firestore {
             && incoming().role == existing().role
             && incoming().status == existing().status
             && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'username', 'trainerId', 'specialtyOrGoal', 'bio', 'language', 'updatedAt'])
+            && (
+              !incoming().diff(existing()).affectedKeys().hasAny(['trainerId'])
+              || (
+                existing().role == 'athlete'
+                && (!('trainerId' in incoming()) || isValidTrainerRef(incoming().trainerId))
+              )
+            )
           )
         );
 
@@ -278,6 +521,7 @@ service cloud.firestore {
             isOwner(userId)
             && incoming().role in ['trainer', 'athlete']
             && incoming().status == 'active'
+            && (!('trainerId' in incoming()) || (incoming().role == 'athlete' && isValidTrainerRef(incoming().trainerId)))
           )
         );
 
@@ -295,6 +539,13 @@ service cloud.firestore {
             && incoming().role == existing().role
             && incoming().status == existing().status
             && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'username', 'usernameLower', 'emailHash', 'trainerId', 'specialtyOrGoal', 'updatedAt'])
+            && (
+              !incoming().diff(existing()).affectedKeys().hasAny(['trainerId'])
+              || (
+                existing().role == 'athlete'
+                && (!('trainerId' in incoming()) || isValidTrainerRef(incoming().trainerId))
+              )
+            )
           )
         );
 
@@ -306,23 +557,41 @@ service cloud.firestore {
     // ---------------------------------------------------------
     match /clients/{clientId} {
       allow get: if isSignedIn() && isValidId(clientId) && (
-        existing().trainerId == request.auth.uid
-        || existing().athleteUid == request.auth.uid
-        || isAdmin()
+        isAdmin()
+        || (resource != null && (
+          (isTrainer() && existing().trainerId == request.auth.uid)
+          || ('athleteUid' in existing() && existing().athleteUid == request.auth.uid)
+        ))
       );
       allow list: if isSignedIn() && (
         resource.data.trainerId == request.auth.uid
-        || resource.data.athleteUid == request.auth.uid
+        || ('athleteUid' in resource.data && resource.data.athleteUid == request.auth.uid)
         || isAdmin()
       );
 
       allow create: if isSignedIn()
         && isValidId(clientId)
         && isValidClientEntry(incoming())
+        && (isTrainer() || isAdmin())
         && incoming().trainerId == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && isNotBlocked();
+        && isNotBlocked()
+        && (
+          !('athleteUid' in incoming())
+          || incoming().athleteUid == ''
+          || (
+            clientId == incoming().trainerId + '_' + incoming().athleteUid
+            && userExists(incoming().athleteUid)
+            && userData(incoming().athleteUid).role == 'athlete'
+            && userData(incoming().athleteUid).status == 'active'
+            && (
+              !('trainerId' in userData(incoming().athleteUid))
+              || userData(incoming().athleteUid).trainerId == ''
+              || userData(incoming().athleteUid).trainerId == request.auth.uid
+            )
+          )
+        );
 
       allow update: if isSignedIn()
         && isValidId(clientId)
@@ -334,24 +603,42 @@ service cloud.firestore {
         && (
           isAdmin()
           || (
-            existing().trainerId == request.auth.uid
+            isTrainer()
+            && existing().trainerId == request.auth.uid
             && incoming().diff(existing()).affectedKeys().hasOnly(['athleteUid', 'name', 'goal', 'notes', 'targetSessionsPerWeek', 'status', 'updatedAt'])
+            && (
+              !incoming().diff(existing()).affectedKeys().hasAny(['athleteUid'])
+              || !('athleteUid' in incoming())
+              || incoming().athleteUid == ''
+              || (
+                userExists(incoming().athleteUid)
+                && userData(incoming().athleteUid).role == 'athlete'
+                && (
+                  !('trainerId' in userData(incoming().athleteUid))
+                  || userData(incoming().athleteUid).trainerId == ''
+                  || userData(incoming().athleteUid).trainerId == request.auth.uid
+                )
+              )
+            )
           )
         );
 
       allow delete: if isSignedIn() && isValidId(clientId) && (
-        existing().trainerId == request.auth.uid || isAdmin()
+        (isTrainer() && existing().trainerId == request.auth.uid)
+        || isAdmin()
       );
     }
 
     // ---------------------------------------------------------
-    // 4. Workouts (/workouts/{workoutId}) - Tiered Trainer/Athlete
+    // 4. Workouts (/workouts/{workoutId}) - Trainer Admin, Athlete Execution Only
     // ---------------------------------------------------------
     match /workouts/{workoutId} {
       allow get: if isSignedIn() && isValidId(workoutId) && (
-        existing().trainerId == request.auth.uid
-        || existing().athleteId == request.auth.uid
-        || isAdmin()
+        isAdmin()
+        || (resource != null && (
+          (isTrainer() && existing().trainerId == request.auth.uid)
+          || (isAthlete() && existing().athleteId == request.auth.uid)
+        ))
       );
       allow list: if isSignedIn() && (
         resource.data.trainerId == request.auth.uid
@@ -362,10 +649,13 @@ service cloud.firestore {
       allow create: if isSignedIn()
         && isValidId(workoutId)
         && isValidWorkoutPlan(incoming())
+        && (isTrainer() || isAdmin())
         && incoming().trainerId == request.auth.uid
+        && incoming().status == 'planned'
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && isNotBlocked();
+        && isNotBlocked()
+        && (isAdmin() || isLinkedAthlete(request.auth.uid, incoming().athleteId));
 
       allow update: if isSignedIn()
         && isValidId(workoutId)
@@ -378,18 +668,66 @@ service cloud.firestore {
         && (
           isAdmin()
           || (
-            existing().trainerId == request.auth.uid
+            isTrainer()
+            && existing().trainerId == request.auth.uid
             && incoming().diff(existing()).affectedKeys().hasOnly(['athleteName', 'title', 'description', 'muscleGroup', 'scheduledDate', 'status', 'exercises', 'updatedAt'])
           )
           || (
-            existing().athleteId == request.auth.uid
+            isAthlete()
+            && existing().athleteId == request.auth.uid
             && existing().status != 'completed'
+            && incoming().exercises.size() == existing().exercises.size()
             && incoming().diff(existing()).affectedKeys().hasOnly(['exercises', 'status', 'updatedAt'])
           )
         );
 
       allow delete: if isSignedIn() && isValidId(workoutId) && (
-        existing().trainerId == request.auth.uid || isAdmin()
+        (isTrainer() && existing().trainerId == request.auth.uid)
+        || isAdmin()
+      );
+    }
+
+    // ---------------------------------------------------------
+    // 4b. Workout Templates (/workoutTemplates/{templateId}) - Trainers Only
+    // ---------------------------------------------------------
+    match /workoutTemplates/{templateId} {
+      allow get: if isSignedIn() && isValidId(templateId) && (
+        isAdmin()
+        || (resource != null && isTrainer() && existing().trainerId == request.auth.uid)
+      );
+      allow list: if isSignedIn() && (
+        resource.data.trainerId == request.auth.uid
+        || isAdmin()
+      );
+
+      allow create: if isSignedIn()
+        && isValidId(templateId)
+        && isValidWorkoutTemplate(incoming())
+        && (isTrainer() || isAdmin())
+        && incoming().trainerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isNotBlocked();
+
+      allow update: if isSignedIn()
+        && isValidId(templateId)
+        && isValidWorkoutTemplate(incoming())
+        && incoming().trainerId == existing().trainerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isNotBlocked()
+        && (
+          isAdmin()
+          || (
+            isTrainer()
+            && existing().trainerId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'muscleGroup', 'targetLevel', 'estimatedDurationMin', 'exercises', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isSignedIn() && isValidId(templateId) && (
+        (isTrainer() && existing().trainerId == request.auth.uid)
+        || isAdmin()
       );
     }
 
@@ -398,27 +736,60 @@ service cloud.firestore {
     // ---------------------------------------------------------
     match /workoutLogs/{logId} {
       allow get: if isSignedIn() && isValidId(logId) && (
-        existing().athleteId == request.auth.uid
-        || existing().trainerId == request.auth.uid
-        || isAdmin()
+        isAdmin()
+        || (resource != null && (
+          existing().athleteId == request.auth.uid
+          || (isTrainer() && 'trainerId' in existing() && existing().trainerId == request.auth.uid)
+        ))
       );
       allow list: if isSignedIn() && (
         resource.data.athleteId == request.auth.uid
-        || resource.data.trainerId == request.auth.uid
+        || ('trainerId' in resource.data && resource.data.trainerId == request.auth.uid)
         || isAdmin()
       );
 
       allow create: if isSignedIn()
         && isValidId(logId)
         && isValidWorkoutLog(incoming())
-        && (incoming().athleteId == request.auth.uid || incoming().trainerId == request.auth.uid)
         && incoming().createdAt == request.time
         && isNotBlocked()
-        && exists(/databases/$(database)/documents/workouts/$(incoming().workoutId));
+        && (
+          (
+            'workoutId' in incoming()
+            && incoming().workoutId != 'standalone'
+            && exists(/databases/$(database)/documents/workouts/$(incoming().workoutId))
+            && get(/databases/$(database)/documents/workouts/$(incoming().workoutId)).data.athleteId == incoming().athleteId
+            && (!('trainerId' in incoming()) || get(/databases/$(database)/documents/workouts/$(incoming().workoutId)).data.trainerId == incoming().trainerId)
+            && (
+              isAdmin()
+              || (isAthlete() && incoming().athleteId == request.auth.uid)
+              || (isTrainer() && 'trainerId' in incoming() && incoming().trainerId == request.auth.uid)
+            )
+          )
+          || (
+            (!('workoutId' in incoming()) || incoming().workoutId == 'standalone')
+            && (
+              isAdmin()
+              || (
+                isAthlete()
+                && incoming().athleteId == request.auth.uid
+                && (!('trainerId' in incoming()) || incoming().trainerId == '' || isLinkedAthlete(incoming().trainerId, request.auth.uid))
+              )
+              || (
+                isTrainer()
+                && 'trainerId' in incoming()
+                && incoming().trainerId == request.auth.uid
+                && (incoming().athleteId == request.auth.uid || isLinkedAthlete(request.auth.uid, incoming().athleteId))
+              )
+            )
+          )
+        );
 
       allow update: if false;
       allow delete: if isSignedIn() && isValidId(logId) && (
-        existing().trainerId == request.auth.uid || isAdmin()
+        (isAthlete() && existing().athleteId == request.auth.uid && (!('workoutId' in existing()) || existing().workoutId == 'standalone'))
+        || (isTrainer() && 'trainerId' in existing() && existing().trainerId == request.auth.uid)
+        || isAdmin()
       );
     }
 
@@ -427,9 +798,17 @@ service cloud.firestore {
     // ---------------------------------------------------------
     match /conversations/{conversationId} {
       allow get: if isSignedIn() && isValidId(conversationId) && (
-        existing().userAId == request.auth.uid
-        || existing().userBId == request.auth.uid
-        || isAdmin()
+        isAdmin()
+        || (resource != null && (
+          existing().userAId == request.auth.uid
+          || existing().userBId == request.auth.uid
+        ))
+        || (
+          resource == null
+          && isNotBlocked()
+          && conversationId.split('_').size() == 2
+          && conversationId.split('_').hasAny([request.auth.uid])
+        )
       );
       allow list: if isSignedIn() && (
         resource.data.userAId == request.auth.uid
@@ -441,6 +820,16 @@ service cloud.firestore {
         && isValidId(conversationId)
         && isValidConversation(incoming())
         && (incoming().userAId == request.auth.uid || incoming().userBId == request.auth.uid)
+        && (
+          conversationId == incoming().userAId + '_' + incoming().userBId
+          || conversationId == incoming().userBId + '_' + incoming().userAId
+        )
+        && dirExists(incoming().userAId)
+        && dirExists(incoming().userBId)
+        && incoming().unreadForA == 0
+        && incoming().unreadForB == 0
+        && !('lastMessage' in incoming())
+        && !('lastSenderId' in incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && isNotBlocked();
@@ -458,6 +847,7 @@ service cloud.firestore {
           || (
             (existing().userAId == request.auth.uid || existing().userBId == request.auth.uid)
             && incoming().diff(existing()).affectedKeys().hasOnly(['lastMessage', 'lastSenderId', 'unreadForA', 'unreadForB', 'updatedAt'])
+            && (!incoming().diff(existing()).affectedKeys().hasAny(['lastSenderId']) || incoming().lastSenderId == request.auth.uid)
           )
         );
 
@@ -466,9 +856,14 @@ service cloud.firestore {
       // Subcollection: Messages (Master Gate + Secure List)
       match /messages/{messageId} {
         allow get: if isSignedIn() && isValidId(conversationId) && isValidId(messageId) && (
-          get(/databases/$(database)/documents/conversations/$(conversationId)).data.userAId == request.auth.uid
-          || get(/databases/$(database)/documents/conversations/$(conversationId)).data.userBId == request.auth.uid
-          || isAdmin()
+          isAdmin()
+          || (
+            exists(/databases/$(database)/documents/conversations/$(conversationId))
+            && (
+              get(/databases/$(database)/documents/conversations/$(conversationId)).data.userAId == request.auth.uid
+              || get(/databases/$(database)/documents/conversations/$(conversationId)).data.userBId == request.auth.uid
+            )
+          )
         );
         allow list: if isSignedIn() && (
           resource.data.senderId == request.auth.uid
@@ -482,7 +877,91 @@ service cloud.firestore {
           && isValidChatMessage(incoming(), conversationId)
           && incoming().senderId == request.auth.uid
           && incoming().createdAt == request.time
+          && !('deletedForEveryone' in incoming())
+          && !('deletedAt' in incoming())
+          && !('deletedForUsers' in incoming())
           && isNotBlocked()
+          && exists(/databases/$(database)/documents/conversations/$(conversationId))
+          && (
+            (
+              get(/databases/$(database)/documents/conversations/$(conversationId)).data.userAId == request.auth.uid
+              && incoming().recipientId == get(/databases/$(database)/documents/conversations/$(conversationId)).data.userBId
+            )
+            || (
+              get(/databases/$(database)/documents/conversations/$(conversationId)).data.userBId == request.auth.uid
+              && incoming().recipientId == get(/databases/$(database)/documents/conversations/$(conversationId)).data.userAId
+            )
+          );
+
+        allow update: if isSignedIn()
+          && isValidId(conversationId)
+          && isValidId(messageId)
+          && isValidChatMessage(incoming(), conversationId)
+          && incoming().conversationId == existing().conversationId
+          && incoming().senderId == existing().senderId
+          && incoming().recipientId == existing().recipientId
+          && incoming().senderName == existing().senderName
+          && incoming().createdAt == existing().createdAt
+          && isNotBlocked()
+          && exists(/databases/$(database)/documents/conversations/$(conversationId))
+          && (
+            get(/databases/$(database)/documents/conversations/$(conversationId)).data.userAId == request.auth.uid
+            || get(/databases/$(database)/documents/conversations/$(conversationId)).data.userBId == request.auth.uid
+            || isAdmin()
+          )
+          && (
+            isAdmin()
+            || (
+              // Action 1: Delete for everyone (sender-only tombstone conversion)
+              existing().senderId == request.auth.uid
+              && (!('deletedForEveryone' in existing()) || existing().deletedForEveryone == false)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['text', 'attachment', 'deletedForEveryone', 'deletedAt'])
+              && incoming().text == ''
+              && !('attachment' in incoming())
+              && incoming().deletedForEveryone == true
+              && incoming().deletedAt == request.time
+            )
+            || (
+              // Action 2: Delete for me (participant appends own UID to deletedForUsers)
+              (existing().senderId == request.auth.uid || existing().recipientId == request.auth.uid)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['deletedForUsers'])
+              && incoming().deletedForUsers is list
+              && incoming().deletedForUsers.size() >= 1
+              && incoming().deletedForUsers.size() <= 2
+              && (!('deletedForUsers' in existing()) || incoming().deletedForUsers.hasAll(existing().deletedForUsers))
+              && request.auth.uid in incoming().deletedForUsers
+              && (
+                incoming().deletedForUsers.size() == 1
+                || ('deletedForUsers' in existing() && existing().deletedForUsers.size() >= 1)
+              )
+            )
+          );
+
+        allow delete: if false;
+      }
+
+      // Subcollection: Chunked Chat Media Attachments (Participant-Only Get, Deterministic IDs, No List)
+      match /mediaChunks/{chunkId} {
+        allow get: if isSignedIn() && isValidId(conversationId) && isValidId(chunkId) && (
+          isAdmin()
+          || (
+            exists(/databases/$(database)/documents/conversations/$(conversationId))
+            && (
+              get(/databases/$(database)/documents/conversations/$(conversationId)).data.userAId == request.auth.uid
+              || get(/databases/$(database)/documents/conversations/$(conversationId)).data.userBId == request.auth.uid
+            )
+          )
+        );
+        allow list: if false;
+
+        allow create: if isSignedIn()
+          && isValidId(conversationId)
+          && isValidId(chunkId)
+          && isValidChatMediaChunk(incoming(), conversationId, chunkId)
+          && incoming().senderId == request.auth.uid
+          && incoming().createdAt == request.time
+          && isNotBlocked()
+          && exists(/databases/$(database)/documents/conversations/$(conversationId))
           && (
             (
               get(/databases/$(database)/documents/conversations/$(conversationId)).data.userAId == request.auth.uid
@@ -503,14 +982,16 @@ service cloud.firestore {
     // ---------------------------------------------------------
     match /activities/{activityId} {
       allow get: if isSignedIn() && isValidId(activityId) && (
-        existing().trainerId == request.auth.uid
-        || existing().athleteId == request.auth.uid
-        || existing().actorId == request.auth.uid
-        || isAdmin()
+        isAdmin()
+        || (resource != null && (
+          (isTrainer() && existing().trainerId == request.auth.uid)
+          || ('athleteId' in existing() && existing().athleteId == request.auth.uid)
+          || existing().actorId == request.auth.uid
+        ))
       );
       allow list: if isSignedIn() && (
         resource.data.trainerId == request.auth.uid
-        || resource.data.athleteId == request.auth.uid
+        || ('athleteId' in resource.data && resource.data.athleteId == request.auth.uid)
         || resource.data.actorId == request.auth.uid
         || isAdmin()
       );
@@ -520,7 +1001,21 @@ service cloud.firestore {
         && isValidActivityEvent(incoming())
         && incoming().actorId == request.auth.uid
         && incoming().createdAt == request.time
-        && isNotBlocked();
+        && isNotBlocked()
+        && (
+          isAdmin()
+          || (
+            isTrainer()
+            && incoming().trainerId == request.auth.uid
+            && (!('athleteId' in incoming()) || isLinkedAthlete(request.auth.uid, incoming().athleteId))
+          )
+          || (
+            isAthlete()
+            && 'athleteId' in incoming()
+            && incoming().athleteId == request.auth.uid
+            && isLinkedAthlete(incoming().trainerId, request.auth.uid)
+          )
+        );
 
       allow update, delete: if isAdmin() && isValidId(activityId);
     }
@@ -539,7 +1034,8 @@ service cloud.firestore {
     // ---------------------------------------------------------
     match /notifications/{notificationId} {
       allow get: if isSignedIn() && isValidId(notificationId) && (
-        existing().recipientId == request.auth.uid || isAdmin()
+        isAdmin()
+        || (resource != null && existing().recipientId == request.auth.uid)
       );
       allow list: if isSignedIn() && (
         resource.data.recipientId == request.auth.uid || isAdmin()
@@ -552,7 +1048,41 @@ service cloud.firestore {
         && incoming().read == false
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && isNotBlocked();
+        && isNotBlocked()
+        && (
+          isAdmin()
+          || (
+            incoming().type == 'workout_assigned'
+            && isTrainer()
+            && 'referenceId' in incoming()
+            && exists(/databases/$(database)/documents/workouts/$(incoming().referenceId))
+            && get(/databases/$(database)/documents/workouts/$(incoming().referenceId)).data.trainerId == request.auth.uid
+            && get(/databases/$(database)/documents/workouts/$(incoming().referenceId)).data.athleteId == incoming().recipientId
+          )
+          || (
+            incoming().type in ['workout_logged', 'workout_completed']
+            && isAthlete()
+            && 'referenceId' in incoming()
+            && exists(/databases/$(database)/documents/workouts/$(incoming().referenceId))
+            && get(/databases/$(database)/documents/workouts/$(incoming().referenceId)).data.athleteId == request.auth.uid
+            && get(/databases/$(database)/documents/workouts/$(incoming().referenceId)).data.trainerId == incoming().recipientId
+          )
+          || (
+            incoming().type == 'message_received'
+            && 'referenceId' in incoming()
+            && exists(/databases/$(database)/documents/conversations/$(incoming().referenceId))
+            && (
+              (
+                get(/databases/$(database)/documents/conversations/$(incoming().referenceId)).data.userAId == request.auth.uid
+                && get(/databases/$(database)/documents/conversations/$(incoming().referenceId)).data.userBId == incoming().recipientId
+              )
+              || (
+                get(/databases/$(database)/documents/conversations/$(incoming().referenceId)).data.userBId == request.auth.uid
+                && get(/databases/$(database)/documents/conversations/$(incoming().referenceId)).data.userAId == incoming().recipientId
+              )
+            )
+          )
+        );
 
       allow update: if isSignedIn()
         && isValidId(notificationId)
@@ -585,6 +1115,7 @@ service cloud.firestore {
       allow create: if isSignedIn()
         && isValidId(exerciseId)
         && isValidLibraryExercise(incoming())
+        && (isTrainer() || isAdmin())
         && incoming().createdBy == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
@@ -597,10 +1128,270 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && isNotBlocked()
-        && (isAdmin() || existing().createdBy == request.auth.uid);
+        && (
+          isAdmin()
+          || (isTrainer() && existing().createdBy == request.auth.uid)
+        );
 
       allow delete: if isSignedIn() && isValidId(exerciseId) && (
-        existing().createdBy == request.auth.uid || isAdmin()
+        (isTrainer() && existing().createdBy == request.auth.uid)
+        || isAdmin()
+      );
+    }
+
+    // ---------------------------------------------------------
+    // 11. Nutrition Logs (/nutritionLogs/{logId})
+    // ---------------------------------------------------------
+    match /nutritionLogs/{logId} {
+      allow get: if isSignedIn() && isValidId(logId) && (
+        isAdmin()
+        || (resource != null && (
+          existing().athleteId == request.auth.uid
+          || (isTrainer() && 'trainerId' in existing() && existing().trainerId == request.auth.uid)
+        ))
+      );
+      allow list: if isSignedIn() && (
+        resource.data.athleteId == request.auth.uid
+        || ('trainerId' in resource.data && resource.data.trainerId == request.auth.uid)
+        || isAdmin()
+      );
+
+      allow create: if isSignedIn()
+        && isValidId(logId)
+        && isValidNutritionLog(incoming())
+        && (isAthlete() || isAdmin())
+        && incoming().athleteId == request.auth.uid
+        && (!('trainerId' in incoming()) || isLinkedAthlete(incoming().trainerId, request.auth.uid))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isNotBlocked();
+
+      allow update: if isSignedIn()
+        && isValidId(logId)
+        && isValidNutritionLog(incoming())
+        && incoming().athleteId == existing().athleteId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isNotBlocked()
+        && (
+          isAdmin()
+          || (
+            isAthlete()
+            && existing().athleteId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['loggedDate', 'mealType', 'foodName', 'calories', 'proteinG', 'carbsG', 'fatG', 'notes', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isSignedIn() && isValidId(logId) && (
+        existing().athleteId == request.auth.uid || isAdmin()
+      );
+    }
+
+    // ---------------------------------------------------------
+    // 12. Nutrition Targets (/nutritionTargets/{athleteId})
+    // ---------------------------------------------------------
+    match /nutritionTargets/{athleteId} {
+      allow get: if isSignedIn() && isValidId(athleteId) && (
+        athleteId == request.auth.uid
+        || isAdmin()
+        || (isTrainer() && (
+          (resource != null && 'trainerId' in existing() && existing().trainerId == request.auth.uid && isLinkedAthlete(request.auth.uid, athleteId))
+          || isLinkedAthlete(request.auth.uid, athleteId)
+        ))
+      );
+      allow list: if isSignedIn() && (
+        resource.data.athleteId == request.auth.uid
+        || ('trainerId' in resource.data && resource.data.trainerId == request.auth.uid)
+        || isAdmin()
+      );
+
+      allow create: if isSignedIn()
+        && isValidId(athleteId)
+        && isValidNutritionTarget(incoming(), athleteId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isNotBlocked()
+        && (
+          isAdmin()
+          || (
+            isAthlete()
+            && incoming().athleteId == request.auth.uid
+            && incoming().updatedBy == request.auth.uid
+            && (!('trainerId' in incoming()) || isLinkedAthlete(incoming().trainerId, request.auth.uid))
+          )
+          || (
+            isTrainer()
+            && incoming().trainerId == request.auth.uid
+            && incoming().updatedBy == request.auth.uid
+            && isLinkedAthlete(request.auth.uid, athleteId)
+          )
+        );
+
+      allow update: if isSignedIn()
+        && isValidId(athleteId)
+        && isValidNutritionTarget(incoming(), athleteId)
+        && incoming().athleteId == existing().athleteId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isNotBlocked()
+        && (
+          isAdmin()
+          || (
+            isAthlete()
+            && existing().athleteId == request.auth.uid
+            && incoming().updatedBy == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['trainerId', 'dailyCalories', 'trainingDayBonusCalories', 'proteinG', 'carbsG', 'fatG', 'waterTargetMl', 'updatedBy', 'updatedAt'])
+            && (!incoming().diff(existing()).affectedKeys().hasAny(['trainerId']) || !('trainerId' in incoming()) || isLinkedAthlete(incoming().trainerId, request.auth.uid))
+          )
+          || (
+            isTrainer()
+            && isLinkedAthlete(request.auth.uid, athleteId)
+            && (!('trainerId' in existing()) || existing().trainerId == request.auth.uid)
+            && incoming().trainerId == request.auth.uid
+            && incoming().updatedBy == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['trainerId', 'dailyCalories', 'trainingDayBonusCalories', 'proteinG', 'carbsG', 'fatG', 'waterTargetMl', 'updatedBy', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isSignedIn() && isValidId(athleteId) && (
+        athleteId == request.auth.uid || isAdmin()
+      );
+    }
+
+    // ---------------------------------------------------------
+    // 13. Water Intake Logs (/waterLogs/{logId})
+    // ---------------------------------------------------------
+    match /waterLogs/{logId} {
+      allow get: if isSignedIn() && isValidId(logId) && (
+        isAdmin()
+        || (resource != null && (
+          existing().athleteId == request.auth.uid
+          || (isTrainer() && 'trainerId' in existing() && existing().trainerId == request.auth.uid)
+        ))
+      );
+      allow list: if isSignedIn() && (
+        resource.data.athleteId == request.auth.uid
+        || ('trainerId' in resource.data && resource.data.trainerId == request.auth.uid)
+        || isAdmin()
+      );
+
+      allow create: if isSignedIn()
+        && isValidId(logId)
+        && isValidWaterLog(incoming())
+        && (isAthlete() || isAdmin())
+        && incoming().athleteId == request.auth.uid
+        && (!('trainerId' in incoming()) || isLinkedAthlete(incoming().trainerId, request.auth.uid))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isNotBlocked();
+
+      allow update: if isSignedIn()
+        && isValidId(logId)
+        && isValidWaterLog(incoming())
+        && incoming().athleteId == existing().athleteId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isNotBlocked()
+        && (
+          isAdmin()
+          || (
+            isAthlete()
+            && existing().athleteId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['loggedDate', 'amountMl', 'note', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isSignedIn() && isValidId(logId) && (
+        existing().athleteId == request.auth.uid || isAdmin()
+      );
+    }
+
+    // ---------------------------------------------------------
+    // 14. Body Metrics Logs (/bodyMetrics/{logId})
+    // ---------------------------------------------------------
+    match /bodyMetrics/{logId} {
+      allow get: if isSignedIn() && isValidId(logId) && (
+        isAdmin()
+        || (resource != null && (
+          existing().athleteId == request.auth.uid
+          || (isTrainer() && 'trainerId' in existing() && existing().trainerId == request.auth.uid)
+        ))
+      );
+      allow list: if isSignedIn() && (
+        resource.data.athleteId == request.auth.uid
+        || ('trainerId' in resource.data && resource.data.trainerId == request.auth.uid)
+        || isAdmin()
+      );
+
+      allow create: if isSignedIn()
+        && isValidId(logId)
+        && isValidBodyMetricLog(incoming())
+        && (isAthlete() || isAdmin())
+        && incoming().athleteId == request.auth.uid
+        && (!('trainerId' in incoming()) || isLinkedAthlete(incoming().trainerId, request.auth.uid))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isNotBlocked();
+
+      allow update: if isSignedIn()
+        && isValidId(logId)
+        && isValidBodyMetricLog(incoming())
+        && incoming().athleteId == existing().athleteId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isNotBlocked()
+        && (
+          isAdmin()
+          || (
+            isAthlete()
+            && existing().athleteId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['loggedDate', 'weightKg', 'bodyFatPct', 'note', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isSignedIn() && isValidId(logId) && (
+        existing().athleteId == request.auth.uid || isAdmin()
+      );
+    }
+
+    // ---------------------------------------------------------
+    // 15. Personal Training Sessions (/trainingSessions/{sessionId})
+    // ---------------------------------------------------------
+    match /trainingSessions/{sessionId} {
+      allow get: if isSignedIn() && isValidId(sessionId) && (
+        isAdmin()
+        || (resource != null && existing().userId == request.auth.uid)
+      );
+      allow list: if isSignedIn() && (
+        resource.data.userId == request.auth.uid || isAdmin()
+      );
+
+      allow create: if isSignedIn()
+        && isValidId(sessionId)
+        && isValidTrainingSession(incoming())
+        && (isAthlete() || isTrainer() || isAdmin())
+        && incoming().userId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isNotBlocked();
+
+      allow update: if isSignedIn()
+        && isValidId(sessionId)
+        && isValidTrainingSession(incoming())
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isNotBlocked()
+        && (
+          isAdmin()
+          || (
+            existing().userId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'muscleGroup', 'sessionDate', 'notes', 'exercises', 'totalVolumeKg', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isSignedIn() && isValidId(sessionId) && (
+        existing().userId == request.auth.uid || isAdmin()
       );
     }
   }

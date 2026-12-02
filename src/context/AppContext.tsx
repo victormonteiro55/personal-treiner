@@ -12,29 +12,51 @@ import {
 import { BUILTIN_EXERCISE_LIBRARY } from '../data/exerciseLibrary';
 import {
   PREVIEW_ACTIVITIES,
+  PREVIEW_BODY_METRICS,
   PREVIEW_CLIENTS,
   PREVIEW_CONVERSATIONS,
   PREVIEW_DIRECTORY,
   PREVIEW_LOGS,
   PREVIEW_MESSAGES,
   PREVIEW_NOTIFICATIONS,
+  PREVIEW_NUTRITION_LOGS,
+  PREVIEW_NUTRITION_TARGETS,
   PREVIEW_USERS,
+  PREVIEW_WATER_LOGS,
   PREVIEW_WORKOUTS,
+  PREVIEW_WORKOUT_TEMPLATES,
 } from '../data/previewSeed';
 import { TRANSLATIONS, type TranslationBundle } from '../i18n/translations';
-import { auth } from '../lib/firebase';
+import {
+  auth,
+  clearQuotaExceededFlag,
+  isQuotaExceededActive,
+  markQuotaExceededIfApplicable,
+  subscribeQuotaExceeded,
+} from '../lib/firebase';
 import {
   addClientRecord,
   adminDeleteAccount,
   adminUpdateAccount,
   createActivityEvent,
+  createBodyMetricEntry,
   createCustomLibraryExercise,
   createNotificationRecord,
+  createNutritionLogEntry,
+  createTrainingSessionEntry,
   createUserProfileAndDirectory,
+  createWaterLogEntry,
   createWorkoutLogEntry,
+  deleteBodyMetricEntry,
   deleteClientRecord,
+  deleteConversationMessage,
   deleteCustomLibraryExercise,
+  deleteNutritionLogEntry,
+  deleteTrainingSessionEntry,
+  deleteWaterLogEntry,
+  deleteWorkoutLogEntry,
   deleteWorkoutPlan,
+  deleteWorkoutTemplate,
   ensureConversation,
   findDirectoryUser,
   getDirectoryUserById,
@@ -43,20 +65,29 @@ import {
   markConversationAsRead,
   markNotificationAsRead,
   saveWorkoutPlan,
+  saveWorkoutTemplate,
   sendConversationMessage,
   subscribeActiveDirectory,
   subscribeActivities,
   subscribeAllUsersForAdmin,
+  subscribeBodyMetrics,
   subscribeClients,
   subscribeConversationMessages,
   subscribeConversations,
   subscribeCustomExercises,
   subscribeNotifications,
+  subscribeNutritionLogs,
+  subscribeNutritionTargets,
+  subscribeTrainingSessions,
   subscribeUserProfile,
+  subscribeWaterLogs,
   subscribeWorkoutLogs,
+  subscribeWorkoutTemplates,
   subscribeWorkouts,
   updateOwnProfile,
   updateWorkoutProgress,
+  uploadChatAttachment,
+  upsertNutritionTarget,
 } from '../services/firestoreService';
 import {
   dispatchBrowserPushNotification,
@@ -70,31 +101,59 @@ import type {
   ActivityEvent,
   AppLanguage,
   AppNotification,
+  AppTheme,
+  BodyMetricLog,
+  ChatAttachment,
+  ChatAttachmentKind,
   ChatMessage,
   ClientRosterEntry,
   Conversation,
   ExerciseDifficulty,
   LibraryExercise,
+  MealCategory,
   NotificationTargetView,
   NotificationType,
+  NutritionLog,
+  NutritionTarget,
+  TrainingSession,
   UserDirectoryEntry,
   UserProfile,
   UserRole,
+  WaterIntakeLog,
   WorkoutExercise,
   WorkoutLog,
   WorkoutPlan,
+  WorkoutTemplate,
 } from '../types/fitness';
 import {
+  BLUEPRINT_LIMITS,
+  BODY_METRIC_LIMITS,
+  NUTRITION_LIMITS,
+  WATER_LIMITS,
   buildConversationId,
   normalizeExerciseInput,
   sanitizeText,
 } from '../utils/validators';
-import { calculateExerciseVolume, deriveWorkoutStatus } from '../utils/analytics';
+import { templateToWorkoutDraft } from '../utils/templates';
+import {
+  calculateExerciseVolume,
+  computeTrainingSessionVolume,
+  deriveWorkoutStatus,
+} from '../utils/analytics';
+import { getLocalIsoDate } from '../utils/date';
+import {
+  applyThemeToDocument,
+  getNextTheme,
+  persistTheme,
+  readStoredTheme,
+} from '../utils/theme';
 
 export type ActiveView =
   | 'overview'
   | 'workouts'
+  | 'templates'
   | 'library'
+  | 'nutrition'
   | 'calendar'
   | 'clients'
   | 'messages'
@@ -104,17 +163,28 @@ export type ActiveView =
 interface AppContextValue {
   authReady: boolean;
   isPreviewMode: boolean;
+  quotaExceeded: boolean;
+  dismissQuotaWarning: () => void;
   firebaseUser: FirebaseUser | null;
   profile: UserProfile | null;
   language: AppLanguage;
+  theme: AppTheme;
   t: TranslationBundle;
   activeView: ActiveView;
   setActiveView: (view: ActiveView) => void;
   setLanguage: (lang: AppLanguage) => Promise<void>;
+  setTheme: (theme: AppTheme) => void;
+  toggleTheme: () => void;
   clients: ClientRosterEntry[];
   directory: UserDirectoryEntry[];
   workouts: WorkoutPlan[];
+  workoutTemplates: WorkoutTemplate[];
+  trainingSessions: TrainingSession[];
   workoutLogs: WorkoutLog[];
+  nutritionLogs: NutritionLog[];
+  nutritionTargets: NutritionTarget[];
+  waterLogs: WaterIntakeLog[];
+  bodyMetrics: BodyMetricLog[];
   activities: ActivityEvent[];
   conversations: Conversation[];
   activeConversationId: string | null;
@@ -126,6 +196,9 @@ interface AppContextValue {
   pendingLibraryExercise: LibraryExercise | null;
   setPendingLibraryExercise: (ex: LibraryExercise | null) => void;
   sendLibraryExerciseToWorkoutBuilder: (ex: LibraryExercise) => void;
+  pendingTemplateForBuilder: WorkoutTemplate | null;
+  setPendingTemplateForBuilder: (tpl: WorkoutTemplate | null) => void;
+  sendTemplateToWorkoutBuilder: (tpl: WorkoutTemplate) => void;
   addCustomExercise: (params: {
     name: string;
     muscleGroup: string;
@@ -173,6 +246,22 @@ interface AppContextValue {
     exercises: WorkoutExercise[];
   }) => Promise<void>;
   removeWorkout: (workoutId: string) => Promise<void>;
+  createOrUpdateWorkoutTemplate: (params: {
+    id?: string;
+    title: string;
+    description?: string;
+    muscleGroup: string;
+    targetLevel?: ExerciseDifficulty;
+    estimatedDurationMin?: number;
+    exercises: WorkoutExercise[];
+  }) => Promise<void>;
+  removeWorkoutTemplate: (templateId: string) => Promise<void>;
+  assignTemplateToAthlete: (params: {
+    template: WorkoutTemplate;
+    athleteId: string;
+    athleteName: string;
+    scheduledDate: string;
+  }) => Promise<void>;
   logExerciseAndToggle: (params: {
     workout: WorkoutPlan;
     exerciseId: string;
@@ -181,6 +270,25 @@ interface AppContextValue {
     completed: boolean;
     notes?: string;
   }) => Promise<void>;
+  addStandaloneWorkoutLog: (params: {
+    athleteId?: string;
+    loggedDate: string;
+    workoutTitle?: string;
+    exerciseName: string;
+    setsCompleted: number;
+    repsCompleted: number;
+    loadKg: number;
+    notes?: string;
+  }) => Promise<void>;
+  removeWorkoutLog: (logId: string) => Promise<void>;
+  saveTrainingSession: (params: {
+    title: string;
+    muscleGroup: string;
+    sessionDate: string;
+    notes?: string;
+    exercises: WorkoutExercise[];
+  }) => Promise<TrainingSession | null>;
+  removeTrainingSession: (sessionId: string) => Promise<void>;
   markEntireWorkoutCompleted: (workout: WorkoutPlan) => Promise<void>;
   createClient: (params: {
     name: string;
@@ -193,7 +301,17 @@ interface AppContextValue {
   lookupUser: (term: string) => Promise<UserDirectoryEntry | null>;
   connectToTrainer: (trainer: UserDirectoryEntry) => Promise<void>;
   openChatWithUser: (peer: { uid: string; displayName: string; role: UserRole }) => Promise<void>;
-  sendMessage: (text: string) => Promise<void>;
+  sendMessage: (
+    input:
+      | string
+      | {
+          text?: string;
+          file?: File;
+          expectedKind?: ChatAttachmentKind;
+          onUploadProgress?: (pct: number) => void;
+        }
+  ) => Promise<void>;
+  deleteMessage: (messageId: string, mode: 'everyone' | 'me') => Promise<void>;
   updateProfileSettings: (updates: {
     displayName: string;
     username: string;
@@ -206,6 +324,40 @@ interface AppContextValue {
     updates: { role?: UserRole; status?: AccountStatus; displayName?: string }
   ) => Promise<void>;
   adminDeleteUser: (targetUid: string) => Promise<void>;
+  addNutritionLog: (params: {
+    loggedDate: string;
+    mealType: MealCategory;
+    foodName: string;
+    calories: number;
+    proteinG: number;
+    carbsG: number;
+    fatG: number;
+    notes?: string;
+  }) => Promise<void>;
+  removeNutritionLog: (logId: string) => Promise<void>;
+  saveNutritionTarget: (params: {
+    athleteId: string;
+    trainerId?: string;
+    dailyCalories: number;
+    trainingDayBonusCalories: number;
+    proteinG: number;
+    carbsG: number;
+    fatG: number;
+    waterTargetMl?: number;
+  }) => Promise<void>;
+  addWaterLog: (params: {
+    loggedDate: string;
+    amountMl: number;
+    note?: string;
+  }) => Promise<void>;
+  removeWaterLog: (logId: string) => Promise<void>;
+  addBodyMetricLog: (params: {
+    loggedDate: string;
+    weightKg: number;
+    bodyFatPct: number;
+    note?: string;
+  }) => Promise<void>;
+  removeBodyMetricLog: (logId: string) => Promise<void>;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -215,14 +367,39 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [language, setLanguageState] = useState<AppLanguage>('de');
+  const [theme, setThemeState] = useState<AppTheme>(() => readStoredTheme());
   const [activeView, setActiveView] = useState<ActiveView>('overview');
+
+  useEffect(() => {
+    applyThemeToDocument(theme);
+    persistTheme(theme);
+  }, [theme]);
+
+  const setTheme = (nextTheme: AppTheme) => {
+    setThemeState(nextTheme);
+  };
+
+  const toggleTheme = () => {
+    setThemeState((prev) => getNextTheme(prev));
+  };
 
   // Preview state
   const [isPreviewMode, setIsPreviewMode] = useState(false);
+  const [quotaExceeded, setQuotaExceeded] = useState<boolean>(() => isQuotaExceededActive());
+  useEffect(() => {
+    return subscribeQuotaExceeded(setQuotaExceeded);
+  }, []);
+  const dismissQuotaWarning = () => clearQuotaExceededFlag();
+  const isPreviewModeRef = useRef(false);
+  useEffect(() => {
+    isPreviewModeRef.current = isPreviewMode;
+  }, [isPreviewMode]);
   const [previewUsers, setPreviewUsers] = useState<UserProfile[]>(PREVIEW_USERS);
   const [previewDirectory, setPreviewDirectory] = useState<UserDirectoryEntry[]>(PREVIEW_DIRECTORY);
   const [previewClients, setPreviewClients] = useState<ClientRosterEntry[]>(PREVIEW_CLIENTS);
   const [previewWorkouts, setPreviewWorkouts] = useState<WorkoutPlan[]>(PREVIEW_WORKOUTS);
+  const [previewTemplates, setPreviewTemplates] =
+    useState<WorkoutTemplate[]>(PREVIEW_WORKOUT_TEMPLATES);
   const [previewLogs, setPreviewLogs] = useState<WorkoutLog[]>(PREVIEW_LOGS);
   const [previewActivities, setPreviewActivities] = useState<ActivityEvent[]>(PREVIEW_ACTIVITIES);
   const [previewConversations, setPreviewConversations] =
@@ -232,11 +409,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [previewCustomExercises, setPreviewCustomExercises] = useState<LibraryExercise[]>([]);
   const [previewNotifications, setPreviewNotifications] =
     useState<AppNotification[]>(PREVIEW_NOTIFICATIONS);
+  const [previewNutritionLogs, setPreviewNutritionLogs] =
+    useState<NutritionLog[]>(PREVIEW_NUTRITION_LOGS);
+  const [previewNutritionTargets, setPreviewNutritionTargets] =
+    useState<NutritionTarget[]>(PREVIEW_NUTRITION_TARGETS);
+  const [previewWaterLogs, setPreviewWaterLogs] =
+    useState<WaterIntakeLog[]>(PREVIEW_WATER_LOGS);
+  const [previewBodyMetrics, setPreviewBodyMetrics] =
+    useState<BodyMetricLog[]>(PREVIEW_BODY_METRICS);
+  const [previewTrainingSessions, setPreviewTrainingSessions] =
+    useState<TrainingSession[]>([]);
 
   // Live Firestore state
   const [liveClients, setLiveClients] = useState<ClientRosterEntry[]>([]);
   const [liveDirectory, setLiveDirectory] = useState<UserDirectoryEntry[]>([]);
   const [liveWorkouts, setLiveWorkouts] = useState<WorkoutPlan[]>([]);
+  const [liveTemplates, setLiveTemplates] = useState<WorkoutTemplate[]>([]);
+  const [liveTrainingSessions, setLiveTrainingSessions] = useState<TrainingSession[]>([]);
   const [liveLogs, setLiveLogs] = useState<WorkoutLog[]>([]);
   const [liveActivities, setLiveActivities] = useState<ActivityEvent[]>([]);
   const [liveConversations, setLiveConversations] = useState<Conversation[]>([]);
@@ -244,10 +433,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [liveAllUsers, setLiveAllUsers] = useState<UserProfile[]>([]);
   const [liveCustomExercises, setLiveCustomExercises] = useState<LibraryExercise[]>([]);
   const [liveNotifications, setLiveNotifications] = useState<AppNotification[]>([]);
-  const [connectedTrainer, setConnectedTrainer] = useState<UserDirectoryEntry | null>(null);
+  const [liveNutritionLogs, setLiveNutritionLogs] = useState<NutritionLog[]>([]);
+  const [liveNutritionTargets, setLiveNutritionTargets] = useState<NutritionTarget[]>([]);
+  const [liveWaterLogs, setLiveWaterLogs] = useState<WaterIntakeLog[]>([]);
+  const [liveBodyMetrics, setLiveBodyMetrics] = useState<BodyMetricLog[]>([]);
+  const [liveConnectedTrainer, setLiveConnectedTrainer] = useState<UserDirectoryEntry | null>(null);
 
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
   const [pendingLibraryExercise, setPendingLibraryExercise] = useState<LibraryExercise | null>(null);
+  const [pendingTemplateForBuilder, setPendingTemplateForBuilder] = useState<WorkoutTemplate | null>(null);
   const [notificationPermission, setNotificationPermission] = useState<BrowserNotificationPermission>(
     () => getBrowserNotificationPermission()
   );
@@ -272,25 +466,58 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Firebase Auth listener
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, async (user) => {
-      setFirebaseUser(user);
-      if (user) {
-        setIsPreviewMode(false);
-        const existing = await getUserProfile(user.uid);
-        if (existing) {
-          setProfile(existing);
-          setLanguageState(existing.language ?? 'de');
-          if (existing.role === 'admin') {
-            setActiveView('admin');
-          }
-        }
-      } else if (!isPreviewMode) {
-        setProfile(null);
+    let settled = false;
+    const fallbackTimer = window.setTimeout(() => {
+      if (!settled) {
+        setAuthReady(true);
       }
-      setAuthReady(true);
-    });
-    return unsub;
-  }, [isPreviewMode]);
+    }, 1200);
+
+    const unsub = onAuthStateChanged(
+      auth,
+      async (user) => {
+        settled = true;
+        window.clearTimeout(fallbackTimer);
+        setFirebaseUser(user);
+        try {
+          if (user) {
+            setIsPreviewMode(false);
+            const existing = await getUserProfile(user.uid);
+            if (existing) {
+              if (existing.status === 'blocked') {
+                await signOut(auth).catch(() => {});
+                setProfile(null);
+                return;
+              }
+              setProfile(existing);
+              setLanguageState(existing.language ?? 'de');
+              if (existing.role === 'admin') {
+                setActiveView('admin');
+              }
+            }
+          } else if (!isPreviewModeRef.current) {
+            setProfile(null);
+          }
+        } catch {
+          if (!isPreviewModeRef.current) {
+            setProfile(null);
+          }
+        } finally {
+          setAuthReady(true);
+        }
+      },
+      () => {
+        settled = true;
+        window.clearTimeout(fallbackTimer);
+        setAuthReady(true);
+      }
+    );
+
+    return () => {
+      window.clearTimeout(fallbackTimer);
+      unsub();
+    };
+  }, []);
 
   // Firestore real-time subscriptions when signed into Firebase
   useEffect(() => {
@@ -302,6 +529,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const unsubs = [
       subscribeUserProfile(profile.uid, (p) => {
         if (p) {
+          if (p.status === 'blocked') {
+            signOut(auth).catch(() => {});
+            setProfile(null);
+            return;
+          }
           setProfile(p);
           setLanguageState(p.language ?? 'de');
         }
@@ -309,7 +541,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       subscribeActiveDirectory(setLiveDirectory),
       subscribeClients(profile.uid, profile.role, setLiveClients),
       subscribeWorkouts(profile.uid, profile.role, setLiveWorkouts),
+      subscribeWorkoutTemplates(profile.uid, profile.role, setLiveTemplates),
+      subscribeTrainingSessions(profile.uid, profile.role, setLiveTrainingSessions),
       subscribeWorkoutLogs(profile.uid, profile.role, setLiveLogs),
+      subscribeNutritionLogs(profile.uid, profile.role, setLiveNutritionLogs),
+      subscribeNutritionTargets(profile.uid, profile.role, setLiveNutritionTargets),
+      subscribeWaterLogs(profile.uid, profile.role, setLiveWaterLogs),
+      subscribeBodyMetrics(profile.uid, profile.role, setLiveBodyMetrics),
       subscribeActivities(profile.uid, profile.role, setLiveActivities),
       subscribeConversations(profile.uid, setLiveConversations),
       subscribeCustomExercises(setLiveCustomExercises),
@@ -337,7 +575,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }),
     ];
 
-    if (profile.role === 'admin' || firebaseUser.email === 'victormonteiroloster@gmail.com') {
+    if (
+      profile.role === 'admin' ||
+      (firebaseUser.email === 'victormonteiroloster@gmail.com' && firebaseUser.emailVerified)
+    ) {
       unsubs.push(subscribeAllUsersForAdmin(setLiveAllUsers));
     }
 
@@ -346,29 +587,44 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   }, [isPreviewMode, firebaseUser?.uid, profile?.uid, profile?.role]);
 
-  // Resolve connected trainer for athlete
+  // Resolve connected trainer for athlete (synchronously in preview mode, via Firestore in live mode)
+  const previewConnectedTrainer = useMemo(() => {
+    if (!isPreviewMode || !profile) return null;
+    const trainerId =
+      profile.trainerId ||
+      previewClients.find((c) => c.athleteUid === profile.uid)?.trainerId;
+    if (!trainerId) return null;
+    return previewDirectory.find((d) => d.uid === trainerId) ?? null;
+  }, [isPreviewMode, profile, previewClients, previewDirectory]);
+
   useEffect(() => {
-    if (!profile) {
-      setConnectedTrainer(null);
+    if (isPreviewMode || !profile) {
+      setLiveConnectedTrainer(null);
       return;
     }
     const trainerId =
       profile.trainerId ||
-      (isPreviewMode
-        ? previewClients.find((c) => c.athleteUid === profile.uid)?.trainerId
-        : liveClients.find((c) => c.athleteUid === profile.uid)?.trainerId);
+      liveClients.find((c) => c.athleteUid === profile.uid)?.trainerId;
 
     if (!trainerId) {
-      setConnectedTrainer(null);
+      setLiveConnectedTrainer(null);
       return;
     }
 
-    if (isPreviewMode) {
-      setConnectedTrainer(previewDirectory.find((d) => d.uid === trainerId) ?? null);
-    } else {
-      getDirectoryUserById(trainerId).then(setConnectedTrainer).catch(() => setConnectedTrainer(null));
-    }
-  }, [isPreviewMode, profile?.trainerId, profile?.uid, previewClients, liveClients, previewDirectory]);
+    let cancelled = false;
+    getDirectoryUserById(trainerId)
+      .then((entry) => {
+        if (!cancelled) setLiveConnectedTrainer(entry);
+      })
+      .catch(() => {
+        if (!cancelled) setLiveConnectedTrainer(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isPreviewMode, profile?.trainerId, profile?.uid, liveClients]);
+
+  const connectedTrainer = isPreviewMode ? previewConnectedTrainer : liveConnectedTrainer;
 
   // Active conversation messages listener + mark as read
   useEffect(() => {
@@ -396,18 +652,33 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       markConversationAsRead(activeConv, profile.uid).catch(() => {});
     }
 
-    const unsub = subscribeConversationMessages(activeConversationId, setLiveMessages);
+    const unsub = subscribeConversationMessages(
+      activeConversationId,
+      profile.uid,
+      profile.role,
+      setLiveMessages
+    );
     return unsub;
-  }, [activeConversationId, isPreviewMode, profile?.uid]);
+  }, [activeConversationId, isPreviewMode, profile?.uid, profile?.role]);
 
   const enterPreviewMode = (role: UserRole) => {
-    const chosen =
+    const baseChosen =
       PREVIEW_USERS.find((u) => u.role === role) ?? PREVIEW_USERS[0];
+    const chosen: UserProfile = { ...baseChosen, language };
+    const firstUserConv =
+      previewConversations.find(
+        (c) => c.userAId === chosen.uid || c.userBId === chosen.uid
+      )?.id ?? null;
+
     setIsPreviewMode(true);
     setProfile(chosen);
-    setLanguageState(chosen.language);
+    setPreviewUsers((prev) =>
+      prev.map((u) => (u.uid === chosen.uid ? { ...u, language } : u))
+    );
+    setPendingLibraryExercise(null);
+    setPendingTemplateForBuilder(null);
     setActiveView(role === 'admin' ? 'admin' : 'overview');
-    setActiveConversationId(PREVIEW_CONVERSATIONS[0]?.id ?? null);
+    setActiveConversationId(firstUserConv);
     setAuthReady(true);
   };
 
@@ -415,6 +686,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setIsPreviewMode(false);
     setProfile(null);
     setActiveConversationId(null);
+    setPendingLibraryExercise(null);
+    setPendingTemplateForBuilder(null);
     setActiveView('overview');
   };
 
@@ -501,6 +774,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     await signOut(auth);
     setProfile(null);
     setActiveConversationId(null);
+    setPendingLibraryExercise(null);
+    setPendingTemplateForBuilder(null);
     setActiveView('overview');
   };
 
@@ -548,16 +823,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return;
     }
 
-    await createNotificationRecord({
-      recipientId: params.recipientId,
-      senderId: profile.uid,
-      senderName: profile.displayName,
-      type: params.type,
-      title: params.title,
-      body: params.body,
-      targetView: params.targetView,
-      referenceId: params.referenceId,
-    });
+    if (isQuotaExceededActive()) return;
+
+    try {
+      await createNotificationRecord({
+        recipientId: params.recipientId,
+        senderId: profile.uid,
+        senderName: profile.displayName,
+        type: params.type,
+        title: params.title,
+        body: params.body,
+        targetView: params.targetView,
+        referenceId: params.referenceId,
+      });
+    } catch (err) {
+      if (markQuotaExceededIfApplicable(err)) {
+        return;
+      }
+      throw err;
+    }
   };
 
   const enableBrowserNotifications = async (): Promise<BrowserNotificationPermission> => {
@@ -608,6 +892,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const sendLibraryExerciseToWorkoutBuilder = (exercise: LibraryExercise) => {
     setPendingLibraryExercise(exercise);
+    setActiveView('workouts');
+  };
+
+  const sendTemplateToWorkoutBuilder = (template: WorkoutTemplate) => {
+    setPendingTemplateForBuilder(template);
     setActiveView('workouts');
   };
 
@@ -733,6 +1022,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         athleteId: params.athleteId,
         type: 'workout_created',
         summary: `${profile.displayName} hat „${params.title}“ (${workoutId.slice(0, 6)}) geplant.`,
+      }).catch((err) => {
+        if (!markQuotaExceededIfApplicable(err)) throw err;
       });
       await emitNotification({
         recipientId: params.athleteId,
@@ -753,6 +1044,89 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     await deleteWorkoutPlan(workoutId);
   };
 
+  const createOrUpdateWorkoutTemplate: AppContextValue['createOrUpdateWorkoutTemplate'] = async (
+    params
+  ) => {
+    if (!profile) return;
+    const now = new Date().toISOString();
+    const cleanExercises = params.exercises
+      .slice(0, BLUEPRINT_LIMITS.MAX_EXERCISES)
+      .map((ex, i) => normalizeExerciseInput({ ...ex, completed: false }, i));
+
+    if (isPreviewMode) {
+      if (params.id) {
+        setPreviewTemplates((prev) =>
+          prev.map((tpl) =>
+            tpl.id === params.id
+              ? {
+                  ...tpl,
+                  title: sanitizeText(params.title, BLUEPRINT_LIMITS.WORKOUT_TITLE_MAX),
+                  description: params.description?.trim()
+                    ? sanitizeText(params.description, BLUEPRINT_LIMITS.WORKOUT_DESC_MAX)
+                    : undefined,
+                  muscleGroup: sanitizeText(params.muscleGroup, BLUEPRINT_LIMITS.MUSCLE_GROUP_MAX),
+                  targetLevel: params.targetLevel,
+                  estimatedDurationMin: params.estimatedDurationMin,
+                  exercises: cleanExercises,
+                  updatedAt: now,
+                }
+              : tpl
+          )
+        );
+      } else {
+        const created: WorkoutTemplate = {
+          id: `tpl_${Date.now().toString(36)}`,
+          trainerId: profile.uid,
+          title: sanitizeText(params.title, BLUEPRINT_LIMITS.WORKOUT_TITLE_MAX),
+          description: params.description?.trim()
+            ? sanitizeText(params.description, BLUEPRINT_LIMITS.WORKOUT_DESC_MAX)
+            : undefined,
+          muscleGroup: sanitizeText(params.muscleGroup, BLUEPRINT_LIMITS.MUSCLE_GROUP_MAX),
+          targetLevel: params.targetLevel,
+          estimatedDurationMin: params.estimatedDurationMin,
+          exercises: cleanExercises,
+          createdAt: now,
+          updatedAt: now,
+        };
+        setPreviewTemplates((prev) => [created, ...prev]);
+      }
+      return;
+    }
+
+    await saveWorkoutTemplate({
+      id: params.id,
+      trainerId: profile.uid,
+      title: params.title,
+      description: params.description,
+      muscleGroup: params.muscleGroup,
+      targetLevel: params.targetLevel,
+      estimatedDurationMin: params.estimatedDurationMin,
+      exercises: cleanExercises,
+    });
+  };
+
+  const removeWorkoutTemplate = async (templateId: string) => {
+    if (isPreviewMode) {
+      setPreviewTemplates((prev) => prev.filter((tpl) => tpl.id !== templateId));
+      return;
+    }
+    await deleteWorkoutTemplate(templateId);
+  };
+
+  const assignTemplateToAthlete: AppContextValue['assignTemplateToAthlete'] = async ({
+    template,
+    athleteId,
+    athleteName,
+    scheduledDate,
+  }) => {
+    const draft = templateToWorkoutDraft(template, {
+      athleteId,
+      athleteName,
+      scheduledDate,
+    });
+    await createOrUpdateWorkout(draft);
+  };
+
   const logExerciseAndToggle: AppContextValue['logExerciseAndToggle'] = async ({
     workout,
     exerciseId,
@@ -763,7 +1137,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }) => {
     if (!profile) return;
     const now = new Date().toISOString();
-    const todayIso = now.slice(0, 10);
+    const todayIso = getLocalIsoDate();
     let targetExercise: WorkoutExercise | undefined;
 
     const updatedExercises = workout.exercises.map((ex) => {
@@ -855,6 +1229,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         athleteId: workout.athleteId,
         type: nextStatus === 'completed' ? 'workout_completed' : 'exercise_logged',
         summary: `${profile.displayName} hat ${targetExercise.name} (${actualLoadKg} kg × ${actualReps}) abgeschlossen.`,
+      }).catch((err) => {
+        if (!markQuotaExceededIfApplicable(err)) throw err;
       });
       await emitNotification({
         recipientId: workout.trainerId,
@@ -870,9 +1246,254 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  const addStandaloneWorkoutLog: AppContextValue['addStandaloneWorkoutLog'] = async (params) => {
+    if (!profile) return;
+    const now = new Date().toISOString();
+    const targetAthleteId =
+      profile.role === 'athlete' ? profile.uid : (params.athleteId?.trim() || '');
+    if (!targetAthleteId) return;
+
+    const resolvedTrainerId =
+      profile.role === 'trainer'
+        ? profile.uid
+        : connectedTrainer?.uid ?? profile.trainerId;
+
+    const cleanExercise = sanitizeText(params.exerciseName, BLUEPRINT_LIMITS.EXERCISE_NAME_MAX);
+    const cleanTitle =
+      sanitizeText(params.workoutTitle || '', BLUEPRINT_LIMITS.WORKOUT_TITLE_MAX) ||
+      cleanExercise;
+    const setsCompleted = Math.min(30, Math.max(1, Math.round(params.setsCompleted)));
+    const repsCompleted = Math.min(200, Math.max(1, Math.round(params.repsCompleted)));
+    const loadKg = Math.min(1000, Math.max(0, Math.round(Number(params.loadKg) * 10) / 10));
+    const volumeKg = calculateExerciseVolume(setsCompleted, repsCompleted, loadKg);
+    const cleanNotes = params.notes?.trim() ? sanitizeText(params.notes, 300) : undefined;
+
+    if (isPreviewMode) {
+      const entry: WorkoutLog = {
+        id: `log_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+        athleteId: targetAthleteId,
+        trainerId: resolvedTrainerId,
+        workoutId: 'standalone',
+        workoutTitle: cleanTitle,
+        exerciseName: cleanExercise,
+        setsCompleted,
+        repsCompleted,
+        loadKg,
+        volumeKg,
+        loggedDate: params.loggedDate,
+        notes: cleanNotes,
+        createdAt: now,
+      };
+      setPreviewLogs((prev) => [entry, ...prev]);
+      if (resolvedTrainerId) {
+        setPreviewActivities((prev) => [
+          {
+            id: `act_${Date.now().toString(36)}`,
+            actorId: profile.uid,
+            trainerId: resolvedTrainerId,
+            athleteId: targetAthleteId,
+            type: 'exercise_logged',
+            summary: `${profile.displayName} hat ${cleanExercise} (${loadKg} kg × ${repsCompleted}) protokolliert.`,
+            createdAt: now,
+          },
+          ...prev,
+        ]);
+      }
+      return;
+    }
+
+    await createWorkoutLogEntry({
+      athleteId: targetAthleteId,
+      trainerId: resolvedTrainerId,
+      workoutId: 'standalone',
+      workoutTitle: cleanTitle,
+      exerciseName: cleanExercise,
+      setsCompleted,
+      repsCompleted,
+      loadKg,
+      volumeKg,
+      loggedDate: params.loggedDate,
+      notes: cleanNotes,
+    });
+    if (resolvedTrainerId) {
+      await createActivityEvent({
+        actorId: profile.uid,
+        trainerId: resolvedTrainerId,
+        athleteId: targetAthleteId,
+        type: 'exercise_logged',
+        summary: `${profile.displayName} hat ${cleanExercise} (${loadKg} kg × ${repsCompleted}) protokolliert.`,
+      }).catch(() => {});
+    }
+  };
+
+  const removeWorkoutLog = async (logId: string) => {
+    if (isPreviewMode) {
+      setPreviewLogs((prev) => prev.filter((l) => l.id !== logId));
+      return;
+    }
+    await deleteWorkoutLogEntry(logId);
+  };
+
+  const saveTrainingSession: AppContextValue['saveTrainingSession'] = async (params) => {
+    if (!profile) return null;
+    const now = new Date().toISOString();
+    const cleanTitle = sanitizeText(params.title, BLUEPRINT_LIMITS.WORKOUT_TITLE_MAX);
+    const cleanMuscle = sanitizeText(params.muscleGroup, BLUEPRINT_LIMITS.MUSCLE_GROUP_MAX);
+    const cleanNotes = params.notes?.trim()
+      ? sanitizeText(params.notes, BLUEPRINT_LIMITS.WORKOUT_DESC_MAX)
+      : undefined;
+    const cleanExercises = params.exercises
+      .slice(0, BLUEPRINT_LIMITS.MAX_EXERCISES)
+      .map((ex, i) =>
+        normalizeExerciseInput(
+          {
+            ...ex,
+            completed: true,
+            actualLoadKg: ex.actualLoadKg ?? ex.loadKg,
+            actualReps: ex.actualReps ?? (parseInt(ex.reps, 10) || 10),
+            completedAt: now,
+          },
+          i
+        )
+      );
+    const totalVolumeKg = Math.min(
+      500000,
+      Math.max(0, computeTrainingSessionVolume(cleanExercises))
+    );
+    const resolvedTrainerId =
+      profile.role === 'trainer'
+        ? profile.uid
+        : connectedTrainer?.uid ?? profile.trainerId;
+
+    if (isPreviewMode) {
+      const sessionId = `ts_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+      const entry: TrainingSession = {
+        id: sessionId,
+        userId: profile.uid,
+        userName: profile.displayName,
+        title: cleanTitle,
+        muscleGroup: cleanMuscle,
+        sessionDate: params.sessionDate,
+        notes: cleanNotes,
+        exercises: cleanExercises,
+        totalVolumeKg,
+        createdAt: now,
+        updatedAt: now,
+      };
+      setPreviewTrainingSessions((prev) => [entry, ...prev]);
+
+      const syncedLogs: WorkoutLog[] = cleanExercises.map((ex, idx) => {
+        const setsDone = Math.min(30, Math.max(1, Math.round(ex.sets)));
+        const repsDone = Math.min(
+          200,
+          Math.max(1, Math.round(ex.actualReps ?? (parseInt(ex.reps, 10) || 10)))
+        );
+        const loadDone = Math.min(1000, Math.max(0, Number(ex.actualLoadKg ?? ex.loadKg ?? 0)));
+        return {
+          id: `log_${Date.now().toString(36)}_${idx}`,
+          athleteId: profile.uid,
+          trainerId: resolvedTrainerId,
+          workoutId: 'standalone',
+          workoutTitle: cleanTitle,
+          exerciseName: ex.name,
+          setsCompleted: setsDone,
+          repsCompleted: repsDone,
+          loadKg: loadDone,
+          volumeKg: calculateExerciseVolume(setsDone, repsDone, loadDone),
+          loggedDate: params.sessionDate,
+          notes: cleanNotes ? sanitizeText(cleanNotes, 300) : undefined,
+          createdAt: now,
+        };
+      });
+      setPreviewLogs((prev) => [...syncedLogs, ...prev]);
+
+      if (resolvedTrainerId) {
+        setPreviewActivities((prev) => [
+          {
+            id: `act_${Date.now().toString(36)}`,
+            actorId: profile.uid,
+            trainerId: resolvedTrainerId,
+            athleteId: profile.uid,
+            type: 'workout_completed',
+            summary: `${profile.displayName} hat „${cleanTitle}“ gespeichert.`,
+            createdAt: now,
+          },
+          ...prev,
+        ]);
+      }
+      return entry;
+    }
+
+    const sessionId = await createTrainingSessionEntry({
+      userId: profile.uid,
+      userName: profile.displayName,
+      title: cleanTitle,
+      muscleGroup: cleanMuscle,
+      sessionDate: params.sessionDate,
+      notes: cleanNotes,
+      exercises: cleanExercises,
+    });
+
+    for (const ex of cleanExercises) {
+      const setsDone = Math.min(30, Math.max(1, Math.round(ex.sets)));
+      const repsDone = Math.min(
+        200,
+        Math.max(1, Math.round(ex.actualReps ?? (parseInt(ex.reps, 10) || 10)))
+      );
+      const loadDone = Math.min(1000, Math.max(0, Number(ex.actualLoadKg ?? ex.loadKg ?? 0)));
+      await createWorkoutLogEntry({
+        athleteId: profile.uid,
+        trainerId: resolvedTrainerId,
+        workoutId: 'standalone',
+        workoutTitle: cleanTitle,
+        exerciseName: ex.name,
+        setsCompleted: setsDone,
+        repsCompleted: repsDone,
+        loadKg: loadDone,
+        volumeKg: calculateExerciseVolume(setsDone, repsDone, loadDone),
+        loggedDate: params.sessionDate,
+        notes: cleanNotes ? sanitizeText(cleanNotes, 300) : undefined,
+      });
+    }
+
+    if (resolvedTrainerId && profile.role === 'athlete') {
+      await createActivityEvent({
+        actorId: profile.uid,
+        trainerId: resolvedTrainerId,
+        athleteId: profile.uid,
+        type: 'workout_completed',
+        summary: `${profile.displayName} hat „${cleanTitle}“ gespeichert.`,
+      }).catch(() => {});
+    }
+
+    return {
+      id: sessionId,
+      userId: profile.uid,
+      userName: profile.displayName,
+      title: cleanTitle,
+      muscleGroup: cleanMuscle,
+      sessionDate: params.sessionDate,
+      notes: cleanNotes,
+      exercises: cleanExercises,
+      totalVolumeKg,
+      createdAt: now,
+      updatedAt: now,
+    };
+  };
+
+  const removeTrainingSession = async (sessionId: string) => {
+    if (isPreviewMode) {
+      setPreviewTrainingSessions((prev) => prev.filter((s) => s.id !== sessionId));
+      return;
+    }
+    await deleteTrainingSessionEntry(sessionId);
+  };
+
   const markEntireWorkoutCompleted = async (workout: WorkoutPlan) => {
     if (!profile) return;
     const now = new Date().toISOString();
+    const todayIso = getLocalIsoDate();
+    const newlyCompleted = workout.exercises.filter((ex) => !ex.completed);
     const updatedExercises = workout.exercises.map((ex) => ({
       ...ex,
       completed: true,
@@ -887,6 +1508,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           w.id === workout.id ? { ...w, exercises: updatedExercises, status: 'completed', updatedAt: now } : w
         )
       );
+      if (newlyCompleted.length > 0) {
+        const addedLogs: WorkoutLog[] = newlyCompleted.map((ex, idx) => {
+          const actualLoad = ex.actualLoadKg ?? ex.loadKg;
+          const actualReps = ex.actualReps ?? (parseInt(ex.reps, 10) || 10);
+          return {
+            id: `log_${Date.now().toString(36)}_${idx}`,
+            athleteId: workout.athleteId,
+            trainerId: workout.trainerId,
+            workoutId: workout.id,
+            workoutTitle: workout.title,
+            exerciseName: ex.name,
+            setsCompleted: ex.sets,
+            repsCompleted: actualReps,
+            loadKg: actualLoad,
+            volumeKg: calculateExerciseVolume(ex.sets, actualReps, actualLoad),
+            loggedDate: todayIso,
+            createdAt: now,
+          };
+        });
+        setPreviewLogs((prev) => [...addedLogs, ...prev]);
+      }
       setPreviewActivities((prev) => [
         {
           id: `act_${Date.now().toString(36)}`,
@@ -911,12 +1553,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     await updateWorkoutProgress(workout.id, updatedExercises, 'completed');
+    for (const ex of newlyCompleted) {
+      const actualLoad = ex.actualLoadKg ?? ex.loadKg;
+      const actualReps = ex.actualReps ?? (parseInt(ex.reps, 10) || 10);
+      await createWorkoutLogEntry({
+        athleteId: workout.athleteId,
+        trainerId: workout.trainerId,
+        workoutId: workout.id,
+        workoutTitle: workout.title,
+        exerciseName: ex.name,
+        setsCompleted: ex.sets,
+        repsCompleted: actualReps,
+        loadKg: actualLoad,
+        volumeKg: calculateExerciseVolume(ex.sets, actualReps, actualLoad),
+        loggedDate: todayIso,
+      });
+    }
     await createActivityEvent({
       actorId: profile.uid,
       trainerId: workout.trainerId,
       athleteId: workout.athleteId,
       type: 'workout_completed',
       summary: `${profile.displayName} hat „${workout.title}“ abgeschlossen.`,
+    }).catch((err) => {
+      if (!markQuotaExceededIfApplicable(err)) throw err;
     });
     await emitNotification({
       recipientId: workout.trainerId,
@@ -988,6 +1648,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setPreviewUsers((prev) =>
         prev.map((u) => (u.uid === profile.uid ? { ...u, trainerId: trainer.uid } : u))
       );
+      setPreviewDirectory((prev) =>
+        prev.map((d) => (d.uid === profile.uid ? { ...d, trainerId: trainer.uid } : d))
+      );
       return;
     }
     await updateOwnProfile(profile.uid, { trainerId: trainer.uid });
@@ -1021,15 +1684,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return;
     }
 
+    const convId = buildConversationId(profile.uid, peer.uid);
+    const existingConv = liveConversations.find((c) => c.id === convId);
+    if (existingConv) {
+      setActiveConversationId(existingConv.id);
+      setActiveView('messages');
+      return;
+    }
+
     const conv = await ensureConversation(profile, peer);
     setActiveConversationId(conv.id);
     setActiveView('messages');
   };
 
-  const sendMessage = async (text: string) => {
+  const sendMessage: AppContextValue['sendMessage'] = async (input) => {
     if (!profile || !activeConversationId) return;
-    const clean = text.trim();
-    if (!clean) return;
+    const rawText = typeof input === 'string' ? input : (input.text ?? '');
+    const file = typeof input === 'string' ? undefined : input.file;
+    const expectedKind = typeof input === 'string' ? undefined : input.expectedKind;
+    const onUploadProgress = typeof input === 'string' ? undefined : input.onUploadProgress;
+
+    const clean = rawText.trim();
+    if (!clean && !file) return;
 
     const currentConvs = isPreviewMode ? previewConversations : liveConversations;
     const conv = currentConvs.find((c) => c.id === activeConversationId);
@@ -1038,15 +1714,41 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const isA = conv.userAId === profile.uid;
     const recipientId = isA ? conv.userBId : conv.userAId;
 
+    const { formatAttachmentPreviewLabel, validateChatMediaFile } = await import('../utils/messaging');
+
     if (isPreviewMode) {
+      let attachment: ChatAttachment | undefined;
+      if (file) {
+        const check = validateChatMediaFile(file, expectedKind);
+        if (!check.ok) {
+          throw new Error(`Invalid attachment: ${check.errorCode}`);
+        }
+        onUploadProgress?.(45);
+        const objectUrl = URL.createObjectURL(file);
+        onUploadProgress?.(100);
+        attachment = {
+          kind: check.kind,
+          url: objectUrl,
+          fileName: check.safeFileName,
+          mimeType: check.mimeType,
+          sizeBytes: check.sizeBytes,
+        };
+      }
+
       const now = new Date().toISOString();
+      const previewLabel = clean
+        ? clean
+        : attachment
+          ? formatAttachmentPreviewLabel(attachment.kind, attachment.fileName, language)
+          : '';
       const msg: ChatMessage = {
-        id: `msg_${Date.now().toString(36)}`,
+        id: `msg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
         conversationId: conv.id,
         senderId: profile.uid,
         recipientId,
         senderName: profile.displayName,
         text: clean,
+        ...(attachment ? { attachment } : {}),
         createdAt: now,
       };
       setPreviewMessages((prev) => ({
@@ -1058,7 +1760,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           c.id === conv.id
             ? {
                 ...c,
-                lastMessage: clean,
+                lastMessage: previewLabel.slice(0, 400),
                 lastSenderId: profile.uid,
                 unreadForA: isA ? c.unreadForA : c.unreadForA + 1,
                 unreadForB: isA ? c.unreadForB + 1 : c.unreadForB,
@@ -1071,21 +1773,103 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         recipientId,
         type: 'message_received',
         title: `Neue Nachricht von ${profile.displayName}`,
-        body: clean.slice(0, 140),
+        body: previewLabel.slice(0, 140),
         targetView: 'messages',
         referenceId: conv.id,
       });
       return;
     }
 
-    await sendConversationMessage(conv, profile, clean);
+    let attachment: ChatAttachment | undefined;
+    if (file) {
+      attachment = await uploadChatAttachment({
+        conversationId: conv.id,
+        senderId: profile.uid,
+        recipientId,
+        file,
+        expectedKind,
+        onProgress: onUploadProgress,
+      });
+    }
+
+    const notificationBody = clean
+      ? clean.slice(0, 140)
+      : attachment
+        ? formatAttachmentPreviewLabel(attachment.kind, attachment.fileName, language).slice(0, 140)
+        : '';
+
+    await sendConversationMessage(conv, profile, clean, attachment);
     await emitNotification({
       recipientId,
       type: 'message_received',
       title: `Neue Nachricht von ${profile.displayName}`,
-      body: clean.slice(0, 140),
+      body: notificationBody,
       targetView: 'messages',
       referenceId: conv.id,
+    });
+  };
+
+  const deleteMessage: AppContextValue['deleteMessage'] = async (messageId, mode) => {
+    if (!profile) return;
+    const conv = activeData.conversations.find((c) => c.id === activeConversationId);
+    const targetMsg = activeData.activeMessages.find((m) => m.id === messageId);
+    if (!conv || !targetMsg) return;
+
+    if (mode === 'everyone' && (targetMsg.senderId !== profile.uid || targetMsg.deletedForEveryone)) {
+      throw new Error('Cannot delete this message for everyone.');
+    }
+
+    const { formatDeletedMessagePreview } = await import('../utils/messaging');
+    const isLatestMessage =
+      activeData.activeMessages[activeData.activeMessages.length - 1]?.id === targetMsg.id;
+
+    if (isPreviewMode) {
+      const now = new Date().toISOString();
+      setPreviewMessages((prev) => ({
+        ...prev,
+        [conv.id]: (prev[conv.id] ?? []).map((m) => {
+          if (m.id !== targetMsg.id) return m;
+          if (mode === 'everyone') {
+            return {
+              ...m,
+              text: '',
+              attachment: undefined,
+              deletedForEveryone: true,
+              deletedAt: now,
+            };
+          }
+          const existingDeletedFor = Array.isArray(m.deletedForUsers) ? m.deletedForUsers : [];
+          if (existingDeletedFor.includes(profile.uid)) return m;
+          return {
+            ...m,
+            deletedForUsers: [...existingDeletedFor, profile.uid],
+          };
+        }),
+      }));
+
+      if (mode === 'everyone' && isLatestMessage) {
+        setPreviewConversations((prev) =>
+          prev.map((c) =>
+            c.id === conv.id
+              ? {
+                  ...c,
+                  lastMessage: formatDeletedMessagePreview(language),
+                  updatedAt: now,
+                }
+              : c
+          )
+        );
+      }
+      return;
+    }
+
+    await deleteConversationMessage({
+      conversation: conv,
+      message: targetMsg,
+      currentUid: profile.uid,
+      mode,
+      language,
+      isLatestMessage,
     });
   };
 
@@ -1093,6 +1877,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!profile) return;
     setLanguageState(updates.language);
     if (isPreviewMode) {
+      const updatedAt = new Date().toISOString();
       const updated: UserProfile = {
         ...profile,
         displayName: updates.displayName,
@@ -1100,10 +1885,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         specialtyOrGoal: updates.specialtyOrGoal,
         bio: updates.bio,
         language: updates.language,
-        updatedAt: new Date().toISOString(),
+        updatedAt,
       };
       setProfile(updated);
       setPreviewUsers((prev) => prev.map((u) => (u.uid === profile.uid ? updated : u)));
+      setPreviewDirectory((prev) =>
+        prev.map((d) =>
+          d.uid === profile.uid
+            ? {
+                ...d,
+                displayName: updates.displayName,
+                username: updates.username,
+                usernameLower: updates.username.toLowerCase(),
+                specialtyOrGoal: updates.specialtyOrGoal,
+                updatedAt,
+              }
+            : d
+        )
+      );
       return;
     }
 
@@ -1149,13 +1948,190 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     await adminDeleteAccount(targetUid);
   };
 
+  const addNutritionLog: AppContextValue['addNutritionLog'] = async (params) => {
+    if (!profile) return;
+    const resolvedTrainerId =
+      profile.trainerId || connectedTrainer?.uid || undefined;
+    const now = new Date().toISOString();
+
+    if (isPreviewMode) {
+      const entry: NutritionLog = {
+        id: `nut_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+        athleteId: profile.uid,
+        trainerId: resolvedTrainerId,
+        loggedDate: params.loggedDate,
+        mealType: params.mealType,
+        foodName: sanitizeText(params.foodName, NUTRITION_LIMITS.FOOD_NAME_MAX),
+        calories: Math.min(NUTRITION_LIMITS.MAX_CALORIES, Math.max(0, Math.round(params.calories))),
+        proteinG: Math.min(NUTRITION_LIMITS.MAX_PROTEIN_G, Math.max(0, Math.round(params.proteinG * 10) / 10)),
+        carbsG: Math.min(NUTRITION_LIMITS.MAX_CARBS_G, Math.max(0, Math.round(params.carbsG * 10) / 10)),
+        fatG: Math.min(NUTRITION_LIMITS.MAX_FAT_G, Math.max(0, Math.round(params.fatG * 10) / 10)),
+        notes: params.notes?.trim() ? sanitizeText(params.notes, NUTRITION_LIMITS.NOTES_MAX) : undefined,
+        createdAt: now,
+        updatedAt: now,
+      };
+      setPreviewNutritionLogs((prev) => [entry, ...prev]);
+      return;
+    }
+
+    await createNutritionLogEntry({
+      athleteId: profile.uid,
+      trainerId: resolvedTrainerId,
+      ...params,
+    });
+  };
+
+  const removeNutritionLog = async (logId: string) => {
+    if (isPreviewMode) {
+      setPreviewNutritionLogs((prev) => prev.filter((l) => l.id !== logId));
+      return;
+    }
+    await deleteNutritionLogEntry(logId);
+  };
+
+  const saveNutritionTarget: AppContextValue['saveNutritionTarget'] = async (params) => {
+    if (!profile) return;
+    const resolvedTrainerId =
+      params.trainerId ||
+      (profile.role === 'trainer' ? profile.uid : profile.trainerId || connectedTrainer?.uid);
+    const now = new Date().toISOString();
+
+    if (isPreviewMode) {
+      setPreviewNutritionTargets((prev) => {
+        const existingItem = prev.find((item) => item.athleteId === params.athleteId);
+        const updated: NutritionTarget = {
+          athleteId: params.athleteId,
+          trainerId: resolvedTrainerId,
+          dailyCalories: Math.round(params.dailyCalories),
+          trainingDayBonusCalories: Math.round(params.trainingDayBonusCalories),
+          proteinG: Math.round(params.proteinG),
+          carbsG: Math.round(params.carbsG),
+          fatG: Math.round(params.fatG),
+          waterTargetMl:
+            params.waterTargetMl !== undefined
+              ? Math.round(params.waterTargetMl)
+              : existingItem?.waterTargetMl,
+          updatedBy: profile.uid,
+          createdAt: existingItem ? existingItem.createdAt : now,
+          updatedAt: now,
+        };
+        return existingItem
+          ? prev.map((item) => (item.athleteId === params.athleteId ? updated : item))
+          : [updated, ...prev];
+      });
+      return;
+    }
+
+    await upsertNutritionTarget({
+      athleteId: params.athleteId,
+      trainerId: resolvedTrainerId,
+      dailyCalories: params.dailyCalories,
+      trainingDayBonusCalories: params.trainingDayBonusCalories,
+      proteinG: params.proteinG,
+      carbsG: params.carbsG,
+      fatG: params.fatG,
+      waterTargetMl: params.waterTargetMl,
+      updatedBy: profile.uid,
+    });
+  };
+
+  const addWaterLog: AppContextValue['addWaterLog'] = async (params) => {
+    if (!profile) return;
+    const resolvedTrainerId = profile.trainerId || connectedTrainer?.uid || undefined;
+    const now = new Date().toISOString();
+
+    if (isPreviewMode) {
+      const entry: WaterIntakeLog = {
+        id: `wat_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+        athleteId: profile.uid,
+        trainerId: resolvedTrainerId,
+        loggedDate: params.loggedDate,
+        amountMl: Math.min(
+          WATER_LIMITS.MAX_ENTRY_ML,
+          Math.max(WATER_LIMITS.MIN_ENTRY_ML, Math.round(params.amountMl))
+        ),
+        note: params.note?.trim() ? sanitizeText(params.note, WATER_LIMITS.NOTE_MAX) : undefined,
+        createdAt: now,
+        updatedAt: now,
+      };
+      setPreviewWaterLogs((prev) => [entry, ...prev]);
+      return;
+    }
+
+    await createWaterLogEntry({
+      athleteId: profile.uid,
+      trainerId: resolvedTrainerId,
+      ...params,
+    });
+  };
+
+  const removeWaterLog = async (logId: string) => {
+    if (isPreviewMode) {
+      setPreviewWaterLogs((prev) => prev.filter((l) => l.id !== logId));
+      return;
+    }
+    await deleteWaterLogEntry(logId);
+  };
+
+  const addBodyMetricLog: AppContextValue['addBodyMetricLog'] = async (params) => {
+    if (!profile) return;
+    const resolvedTrainerId = profile.trainerId || connectedTrainer?.uid || undefined;
+    const now = new Date().toISOString();
+
+    if (isPreviewMode) {
+      const cleanWeight = Math.min(
+        BODY_METRIC_LIMITS.MAX_WEIGHT_KG,
+        Math.max(BODY_METRIC_LIMITS.MIN_WEIGHT_KG, Math.round(params.weightKg * 10) / 10)
+      );
+      const cleanBodyFat = Math.min(
+        BODY_METRIC_LIMITS.MAX_BODY_FAT_PCT,
+        Math.max(BODY_METRIC_LIMITS.MIN_BODY_FAT_PCT, Math.round(params.bodyFatPct * 10) / 10)
+      );
+      const entry: BodyMetricLog = {
+        id: `bm_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+        athleteId: profile.uid,
+        trainerId: resolvedTrainerId,
+        loggedDate: params.loggedDate,
+        weightKg: cleanWeight,
+        bodyFatPct: cleanBodyFat,
+        note: params.note?.trim()
+          ? sanitizeText(params.note, BODY_METRIC_LIMITS.NOTE_MAX)
+          : undefined,
+        createdAt: now,
+        updatedAt: now,
+      };
+      setPreviewBodyMetrics((prev) => [entry, ...prev]);
+      return;
+    }
+
+    await createBodyMetricEntry({
+      athleteId: profile.uid,
+      trainerId: resolvedTrainerId,
+      ...params,
+    });
+  };
+
+  const removeBodyMetricLog = async (logId: string) => {
+    if (isPreviewMode) {
+      setPreviewBodyMetrics((prev) => prev.filter((l) => l.id !== logId));
+      return;
+    }
+    await deleteBodyMetricEntry(logId);
+  };
+
   const activeData = useMemo(() => {
     if (!profile) {
       return {
         clients: [] as ClientRosterEntry[],
         directory: [] as UserDirectoryEntry[],
         workouts: [] as WorkoutPlan[],
+        workoutTemplates: [] as WorkoutTemplate[],
+        trainingSessions: [] as TrainingSession[],
         workoutLogs: [] as WorkoutLog[],
+        nutritionLogs: [] as NutritionLog[],
+        nutritionTargets: [] as NutritionTarget[],
+        waterLogs: [] as WaterIntakeLog[],
+        bodyMetrics: [] as BodyMetricLog[],
         activities: [] as ActivityEvent[],
         conversations: [] as Conversation[],
         activeMessages: [] as ChatMessage[],
@@ -1180,11 +2156,45 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             : previewWorkouts.filter((w) =>
                 role === 'trainer' ? w.trainerId === uid : w.athleteId === uid
               ),
+        workoutTemplates:
+          role === 'admin'
+            ? previewTemplates
+            : role === 'trainer'
+            ? previewTemplates.filter((tpl) => tpl.trainerId === uid)
+            : [],
+        trainingSessions:
+          role === 'admin'
+            ? previewTrainingSessions
+            : previewTrainingSessions.filter((s) => s.userId === uid),
         workoutLogs:
           role === 'admin'
             ? previewLogs
             : previewLogs.filter((l) =>
                 role === 'trainer' ? l.trainerId === uid : l.athleteId === uid
+              ),
+        nutritionLogs:
+          role === 'admin'
+            ? previewNutritionLogs
+            : previewNutritionLogs.filter((l) =>
+                role === 'trainer' ? l.trainerId === uid : l.athleteId === uid
+              ),
+        nutritionTargets:
+          role === 'admin'
+            ? previewNutritionTargets
+            : previewNutritionTargets.filter((item) =>
+                role === 'trainer' ? item.trainerId === uid : item.athleteId === uid
+              ),
+        waterLogs:
+          role === 'admin'
+            ? previewWaterLogs
+            : previewWaterLogs.filter((l) =>
+                role === 'trainer' ? l.trainerId === uid : l.athleteId === uid
+              ),
+        bodyMetrics:
+          role === 'admin'
+            ? previewBodyMetrics
+            : previewBodyMetrics.filter((m) =>
+                role === 'trainer' ? m.trainerId === uid : m.athleteId === uid
               ),
         activities:
           role === 'admin'
@@ -1208,7 +2218,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       clients: liveClients,
       directory: liveDirectory,
       workouts: liveWorkouts,
+      workoutTemplates: liveTemplates,
+      trainingSessions: liveTrainingSessions,
       workoutLogs: liveLogs,
+      nutritionLogs: liveNutritionLogs,
+      nutritionTargets: liveNutritionTargets,
+      waterLogs: liveWaterLogs,
+      bodyMetrics: liveBodyMetrics,
       activities: liveActivities,
       conversations: liveConversations,
       activeMessages: liveMessages,
@@ -1222,7 +2238,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     previewClients,
     previewDirectory,
     previewWorkouts,
+    previewTemplates,
+    previewTrainingSessions,
     previewLogs,
+    previewNutritionLogs,
+    previewNutritionTargets,
+    previewWaterLogs,
+    previewBodyMetrics,
     previewActivities,
     previewConversations,
     previewMessages,
@@ -1233,7 +2255,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     liveClients,
     liveDirectory,
     liveWorkouts,
+    liveTemplates,
+    liveTrainingSessions,
     liveLogs,
+    liveNutritionLogs,
+    liveNutritionTargets,
+    liveWaterLogs,
+    liveBodyMetrics,
     liveActivities,
     liveConversations,
     liveMessages,
@@ -1245,13 +2273,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const value: AppContextValue = {
     authReady,
     isPreviewMode,
+    quotaExceeded,
+    dismissQuotaWarning,
     firebaseUser,
     profile,
     language,
+    theme,
     t: TRANSLATIONS[language],
     activeView,
     setActiveView,
     setLanguage,
+    setTheme,
+    toggleTheme,
     ...activeData,
     activeConversationId,
     setActiveConversationId,
@@ -1259,6 +2292,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     pendingLibraryExercise,
     setPendingLibraryExercise,
     sendLibraryExerciseToWorkoutBuilder,
+    pendingTemplateForBuilder,
+    setPendingTemplateForBuilder,
+    sendTemplateToWorkoutBuilder,
     addCustomExercise,
     removeCustomExercise,
     notificationPermission,
@@ -1275,7 +2311,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     exitPreviewMode,
     createOrUpdateWorkout,
     removeWorkout,
+    createOrUpdateWorkoutTemplate,
+    removeWorkoutTemplate,
+    assignTemplateToAthlete,
     logExerciseAndToggle,
+    addStandaloneWorkoutLog,
+    removeWorkoutLog,
+    saveTrainingSession,
+    removeTrainingSession,
     markEntireWorkoutCompleted,
     createClient,
     removeClient,
@@ -1283,9 +2326,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     connectToTrainer,
     openChatWithUser,
     sendMessage,
+    deleteMessage,
     updateProfileSettings,
     adminEditUser,
     adminDeleteUser,
+    addNutritionLog,
+    removeNutritionLog,
+    saveNutritionTarget,
+    addWaterLog,
+    removeWaterLog,
+    addBodyMetricLog,
+    removeBodyMetricLog,
   };
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

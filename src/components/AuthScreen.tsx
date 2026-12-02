@@ -1,21 +1,111 @@
 import React, { useState } from 'react';
-import { ArrowRight, CheckCircle2, Globe, KeyRound } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Globe, KeyRound, Moon, Sun } from 'lucide-react';
+import firebaseConfig from '../../firebase-applet-config.json';
+import heroStudioImg from '../assets/images/hero_studio_training_1795400778525.jpg';
 import { useApp } from '../context/AppContext';
 import type { AppLanguage } from '../types/fitness';
+import { getQuotaExceededMessage, isFirestoreQuotaError } from '../utils/firestoreErrors';
 import { isValidEmail, isValidUsername } from '../utils/validators';
 
 type AuthMode = 'login' | 'register' | 'reset';
+
+const AUTH_EXTRA_COPY: Record<
+  AppLanguage,
+  {
+    invalidEmail: string;
+    resetFailed: string;
+    shortPassword: string;
+    shortName: string;
+    invalidUsername: string;
+    authFailed: string;
+    providerDisabled: string;
+    invalidCredentials: string;
+    emailInUse: string;
+    googleCancelled: string;
+    setupTipTitle: string;
+    setupTipPrefix: string;
+    setupTipSuffix: string;
+    orDivider: string;
+    heroAlt: string;
+    trainerPlaceholder: string;
+    athletePlaceholder: string;
+  }
+> = {
+  de: {
+    invalidEmail: 'Bitte geben Sie eine gültige E-Mail-Adresse ein.',
+    resetFailed: 'Fehler beim Zurücksetzen.',
+    shortPassword: 'Das Passwort muss mindestens 6 Zeichen lang sein.',
+    shortName: 'Bitte geben Sie Ihren vollständigen Namen an (mind. 2 Zeichen).',
+    invalidUsername: 'Der Benutzername benötigt 2–40 Zeichen (Buchstaben, Zahlen, _, ., -).',
+    authFailed: 'Authentifizierung fehlgeschlagen.',
+    providerDisabled:
+      'E-Mail/Passwort-Anmeldung ist im Firebase-Projekt noch nicht aktiviert. Nutzen Sie Google-Anmeldung oder aktivieren Sie den Anbieter in der Firebase Console.',
+    invalidCredentials: 'E-Mail oder Passwort sind nicht korrekt.',
+    emailInUse: 'Diese E-Mail-Adresse ist bereits registriert.',
+    googleCancelled: 'Google-Anmeldung abgebrochen.',
+    setupTipTitle: 'Firebase Console Einrichtung (E-Mail/Passwort):',
+    setupTipPrefix: 'Öffnen Sie Authentication → Sign-in method im Projekt',
+    setupTipSuffix: 'und aktivieren Sie den Anbieter „E-Mail/Passwort“.',
+    orDivider: 'oder',
+    heroAlt: 'Minimalistisches deutsches Personal-Training-Studio mit Langhanteln und Turnringen',
+    trainerPlaceholder: 'Kraftaufbau & Athletik',
+    athletePlaceholder: 'Muskelaufbau & Fitness',
+  },
+  en: {
+    invalidEmail: 'Please enter a valid email address.',
+    resetFailed: 'Could not send password reset email.',
+    shortPassword: 'Password must be at least 6 characters long.',
+    shortName: 'Please enter your full name (at least 2 characters).',
+    invalidUsername: 'Username requires 2–40 characters (letters, numbers, _, ., -).',
+    authFailed: 'Authentication failed.',
+    providerDisabled:
+      'Email/password sign-in is not yet enabled in Firebase. Use Google sign-in or enable the provider in Firebase Console.',
+    invalidCredentials: 'Email or password is incorrect.',
+    emailInUse: 'This email address is already registered.',
+    googleCancelled: 'Google sign-in cancelled.',
+    setupTipTitle: 'Firebase Console setup (Email/Password):',
+    setupTipPrefix: 'Open Authentication → Sign-in method in project',
+    setupTipSuffix: 'and enable the Email/Password sign-in provider.',
+    orDivider: 'or',
+    heroAlt: 'Minimalist personal training studio with barbells and gymnastic rings',
+    trainerPlaceholder: 'Strength & Conditioning',
+    athletePlaceholder: 'Hypertrophy & Fitness',
+  },
+  pt: {
+    invalidEmail: 'Por favor, informe um e-mail válido.',
+    resetFailed: 'Erro ao enviar e-mail de redefinição.',
+    shortPassword: 'A senha deve ter pelo menos 6 caracteres.',
+    shortName: 'Por favor, informe seu nome completo (mín. 2 caracteres).',
+    invalidUsername: 'O nome de usuário precisa ter entre 2 e 40 caracteres (letras, números, _, ., -).',
+    authFailed: 'Falha na autenticação.',
+    providerDisabled:
+      'O login por e-mail/senha ainda não está ativado no Firebase. Use o login com Google ou ative o provedor no Firebase Console.',
+    invalidCredentials: 'E-mail ou senha incorretos.',
+    emailInUse: 'Este e-mail já está cadastrado.',
+    googleCancelled: 'Login com Google cancelado.',
+    setupTipTitle: 'Configuração no Firebase Console (E-mail/Senha):',
+    setupTipPrefix: 'Abra Authentication → Sign-in method no projeto',
+    setupTipSuffix: 'e ative o provedor de E-mail/Senha.',
+    orDivider: 'ou',
+    heroAlt: 'Estúdio minimalista de treinamento personalizado com barras e argolas',
+    trainerPlaceholder: 'Força e Condicionamento',
+    athletePlaceholder: 'Hipertrofia e Saúde',
+  },
+};
 
 export const AuthScreen: React.FC = () => {
   const {
     t,
     language,
     setLanguage,
+    theme,
+    toggleTheme,
     loginWithEmail,
     registerWithEmail,
     loginWithGoogle,
     requestPasswordReset,
     enterPreviewMode,
+    quotaExceeded,
   } = useApp();
 
   const [mode, setMode] = useState<AuthMode>('login');
@@ -31,6 +121,8 @@ export const AuthScreen: React.FC = () => {
   const [imgFailed, setImgFailed] = useState(false);
   const [showProviderSetupTip, setShowProviderSetupTip] = useState(false);
 
+  const copy = AUTH_EXTRA_COPY[language];
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -38,7 +130,7 @@ export const AuthScreen: React.FC = () => {
     setShowProviderSetupTip(false);
 
     if (!isValidEmail(email)) {
-      setError('Bitte geben Sie eine gültige E-Mail-Adresse ein.');
+      setError(copy.invalidEmail);
       return;
     }
 
@@ -48,7 +140,7 @@ export const AuthScreen: React.FC = () => {
         await requestPasswordReset(email);
         setInfoMessage(t.auth.resetSent);
       } catch (err: unknown) {
-        setError(err instanceof Error ? err.message : 'Fehler beim Zurücksetzen.');
+        setError(err instanceof Error ? err.message : copy.resetFailed);
       } finally {
         setSubmitting(false);
       }
@@ -56,17 +148,17 @@ export const AuthScreen: React.FC = () => {
     }
 
     if (password.length < 6) {
-      setError('Das Passwort muss mindestens 6 Zeichen lang sein.');
+      setError(copy.shortPassword);
       return;
     }
 
     if (mode === 'register') {
       if (displayName.trim().length < 2) {
-        setError('Bitte geben Sie Ihren vollständigen Namen an (mind. 2 Zeichen).');
+        setError(copy.shortName);
         return;
       }
       if (!isValidUsername(username)) {
-        setError('Der Benutzername benötigt 2–40 Zeichen (Buchstaben, Zahlen, _, ., -).');
+        setError(copy.invalidUsername);
         return;
       }
     }
@@ -86,16 +178,18 @@ export const AuthScreen: React.FC = () => {
         });
       }
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Authentifizierung fehlgeschlagen.';
+      if (isFirestoreQuotaError(err)) {
+        setError(getQuotaExceededMessage(language));
+        return;
+      }
+      const msg = err instanceof Error ? err.message : copy.authFailed;
       if (msg.includes('operation-not-allowed')) {
         setShowProviderSetupTip(true);
-        setError(
-          'E-Mail/Passwort-Anmeldung ist im Firebase-Projekt noch nicht aktiviert. Nutzen Sie Google-Anmeldung oder aktivieren Sie den Anbieter in der Firebase Console.'
-        );
+        setError(copy.providerDisabled);
       } else if (msg.includes('invalid-credential') || msg.includes('wrong-password')) {
-        setError('E-Mail oder Passwort sind nicht korrekt.');
+        setError(copy.invalidCredentials);
       } else if (msg.includes('email-already-in-use')) {
-        setError('Diese E-Mail-Adresse ist bereits registriert.');
+        setError(copy.emailInUse);
       } else {
         setError(msg);
       }
@@ -110,67 +204,108 @@ export const AuthScreen: React.FC = () => {
     try {
       await loginWithGoogle(role);
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Google-Anmeldung abgebrochen.');
+      if (isFirestoreQuotaError(err)) {
+        setError(getQuotaExceededMessage(language));
+      } else {
+        setError(err instanceof Error ? err.message : copy.googleCancelled);
+      }
     } finally {
       setSubmitting(false);
     }
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col">
-      <header className="w-full border-b border-slate-200 bg-white">
-        <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between gap-8">
-          <span className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
+    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex flex-col">
+      <header className="w-full border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+        <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between gap-4">
+          <span className="text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0">
             {t.brand}
           </span>
-          <div className="flex items-center gap-4 shrink-0">
+          <div className="flex items-center gap-3 sm:gap-4 shrink-0">
+            <button
+              type="button"
+              data-testid="theme-toggle"
+              onClick={toggleTheme}
+              aria-label={theme === 'dark' ? t.common.theme.switchToLight : t.common.theme.switchToDark}
+              aria-pressed={theme === 'dark'}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 transition-colors"
+            >
+              {theme === 'dark' ? (
+                <Sun className="w-3.5 h-3.5 text-amber-400" aria-hidden="true" />
+              ) : (
+                <Moon className="w-3.5 h-3.5 text-slate-600" aria-hidden="true" />
+              )}
+              <span className="hidden sm:inline">
+                {theme === 'dark' ? t.common.theme.light : t.common.theme.dark}
+              </span>
+            </button>
             <label htmlFor="auth-lang" className="sr-only">
               {t.common.language}
             </label>
-            <div className="flex items-center gap-1.5 text-sm text-slate-600">
-              <Globe className="w-4 h-4 text-slate-400" aria-hidden="true" />
+            <div className="flex items-center gap-1.5 text-sm text-slate-600 dark:text-slate-300">
+              <Globe className="w-4 h-4 text-slate-400 dark:text-slate-500" aria-hidden="true" />
               <select
                 id="auth-lang"
                 value={language}
                 onChange={(e) => setLanguage(e.target.value as AppLanguage)}
-                className="bg-transparent text-sm font-medium text-slate-700 focus:outline-none cursor-pointer"
+                className="bg-transparent text-sm font-medium text-slate-700 dark:text-slate-200 focus:outline-none cursor-pointer"
               >
-                <option value="de">Deutsch</option>
-                <option value="en">English</option>
-                <option value="pt">Português</option>
+                <option value="de" className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100">Deutsch</option>
+                <option value="en" className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100">English</option>
+                <option value="pt" className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100">Português</option>
               </select>
             </div>
           </div>
         </div>
       </header>
 
+      {quotaExceeded && (
+        <div
+          role="alert"
+          className="bg-rose-50 dark:bg-rose-950/50 border-b border-rose-200 dark:border-rose-900/60 px-6 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-rose-900 dark:text-rose-200"
+        >
+          <span>{getQuotaExceededMessage(language)}</span>
+          <button
+            type="button"
+            onClick={() => enterPreviewMode(role)}
+            className="font-semibold underline hover:text-rose-950 dark:hover:text-rose-100 whitespace-nowrap"
+          >
+            {language === 'pt'
+              ? 'Usar Modo de Visualização'
+              : language === 'en'
+                ? 'Switch to Preview Mode'
+                : 'Vorschau-Modus nutzen'}
+          </button>
+        </div>
+      )}
+
       <main className="flex-1 max-w-7xl w-full mx-auto px-6 py-10 grid grid-cols-1 lg:grid-cols-12 gap-10 items-stretch">
         <section className="lg:col-span-6 flex flex-col justify-center">
-          <div className="max-w-md w-full mx-auto bg-white border border-slate-200 rounded-xl p-8">
+          <div className="max-w-md w-full mx-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-8">
             <div className="mb-6">
-              <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+              <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
                 {mode === 'login'
                   ? t.auth.loginTitle
                   : mode === 'register'
                   ? t.auth.registerTitle
                   : t.auth.resetTitle}
               </h1>
-              <p className="mt-1.5 text-sm text-slate-500">{t.auth.noInviteHint}</p>
+              <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">{t.auth.noInviteHint}</p>
             </div>
 
             {mode !== 'reset' && (
               <div className="mb-5">
-                <span className="block text-xs font-medium text-slate-600 mb-2">
+                <span className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-2">
                   {t.auth.roleLabel}
                 </span>
-                <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-lg">
+                <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
                   <button
                     type="button"
                     onClick={() => setRole('trainer')}
                     className={`px-3 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
                       role === 'trainer'
-                        ? 'bg-white text-slate-900 shadow-sm'
-                        : 'text-slate-600 hover:text-slate-900'
+                        ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 shadow-sm'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                     }`}
                   >
                     {t.auth.roleTrainer}
@@ -180,8 +315,8 @@ export const AuthScreen: React.FC = () => {
                     onClick={() => setRole('athlete')}
                     className={`px-3 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
                       role === 'athlete'
-                        ? 'bg-white text-slate-900 shadow-sm'
-                        : 'text-slate-600 hover:text-slate-900'
+                        ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 shadow-sm'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                     }`}
                   >
                     {t.auth.roleAthlete}
@@ -194,7 +329,7 @@ export const AuthScreen: React.FC = () => {
               {mode === 'register' && (
                 <>
                   <div>
-                    <label htmlFor="auth-name" className="block text-xs font-medium text-slate-700 mb-1">
+                    <label htmlFor="auth-name" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
                       {t.auth.displayName}
                     </label>
                     <input
@@ -203,11 +338,11 @@ export const AuthScreen: React.FC = () => {
                       value={displayName}
                       onChange={(e) => setDisplayName(e.target.value)}
                       placeholder="Lukas Weber"
-                      className="w-full px-3.5 py-2.5 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
+                      className="w-full px-3.5 py-2.5 text-sm bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
                     />
                   </div>
                   <div>
-                    <label htmlFor="auth-username" className="block text-xs font-medium text-slate-700 mb-1">
+                    <label htmlFor="auth-username" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
                       {t.auth.username}
                     </label>
                     <input
@@ -216,14 +351,14 @@ export const AuthScreen: React.FC = () => {
                       value={username}
                       onChange={(e) => setUsername(e.target.value)}
                       placeholder="lukas.weber"
-                      className="w-full px-3.5 py-2.5 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
+                      className="w-full px-3.5 py-2.5 text-sm bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
                     />
                   </div>
                 </>
               )}
 
               <div>
-                <label htmlFor="auth-email" className="block text-xs font-medium text-slate-700 mb-1">
+                <label htmlFor="auth-email" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
                   {t.auth.email}
                 </label>
                 <input
@@ -232,14 +367,14 @@ export const AuthScreen: React.FC = () => {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="name@studio.de"
-                  className="w-full px-3.5 py-2.5 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
+                  className="w-full px-3.5 py-2.5 text-sm bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
                 />
               </div>
 
               {mode !== 'reset' && (
                 <div>
                   <div className="flex items-center justify-between mb-1">
-                    <label htmlFor="auth-password" className="block text-xs font-medium text-slate-700">
+                    <label htmlFor="auth-password" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
                       {t.auth.password}
                     </label>
                     {mode === 'login' && (
@@ -250,7 +385,7 @@ export const AuthScreen: React.FC = () => {
                           setError(null);
                           setInfoMessage(null);
                         }}
-                        className="text-xs font-medium text-emerald-700 hover:text-emerald-800"
+                        className="text-xs font-medium text-emerald-700 dark:text-emerald-400 hover:text-emerald-800 dark:hover:text-emerald-300"
                       >
                         {t.auth.forgotLink}
                       </button>
@@ -262,14 +397,14 @@ export const AuthScreen: React.FC = () => {
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="••••••••"
-                    className="w-full px-3.5 py-2.5 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
+                    className="w-full px-3.5 py-2.5 text-sm bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
                   />
                 </div>
               )}
 
               {mode === 'register' && (
                 <div>
-                  <label htmlFor="auth-spec" className="block text-xs font-medium text-slate-700 mb-1">
+                  <label htmlFor="auth-spec" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
                     {role === 'trainer' ? t.auth.specialtyLabel : t.auth.goalLabel}
                   </label>
                   <input
@@ -278,9 +413,9 @@ export const AuthScreen: React.FC = () => {
                     value={specialtyOrGoal}
                     onChange={(e) => setSpecialtyOrGoal(e.target.value)}
                     placeholder={
-                      role === 'trainer' ? 'Kraftaufbau & Athletik' : 'Muskelaufbau & Fitness'
+                      role === 'trainer' ? copy.trainerPlaceholder : copy.athletePlaceholder
                     }
-                    className="w-full px-3.5 py-2.5 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
+                    className="w-full px-3.5 py-2.5 text-sm bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
                   />
                 </div>
               )}
@@ -288,28 +423,28 @@ export const AuthScreen: React.FC = () => {
               {error && (
                 <div
                   role="alert"
-                  className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 leading-relaxed"
+                  className="p-3 rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900/70 text-xs text-red-700 dark:text-red-300 leading-relaxed"
                 >
                   {error}
                 </div>
               )}
 
               {showProviderSetupTip && (
-                <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900 leading-relaxed">
+                <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900/70 text-xs text-amber-900 dark:text-amber-200 leading-relaxed">
                   <p className="font-semibold flex items-center gap-1.5">
                     <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
-                    Firebase Console Einrichtung (E-Mail/Passwort):
+                    {copy.setupTipTitle}
                   </p>
                   <p className="mt-1">
-                    Öffnen Sie Authentication → Sign-in method im Projekt{' '}
-                    <span className="font-mono-tabular">astral-runway-391ww</span> und aktivieren Sie
-                    den Anbieter „E-Mail/Passwort“.
+                    {copy.setupTipPrefix}{' '}
+                    <span className="font-mono-tabular">{firebaseConfig.projectId}</span>{' '}
+                    {copy.setupTipSuffix}
                   </p>
                 </div>
               )}
 
               {infoMessage && (
-                <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-start gap-2">
+                <div className="p-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-800 dark:text-emerald-200 flex items-start gap-2">
                   <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
                   <span>{infoMessage}</span>
                 </div>
@@ -334,16 +469,16 @@ export const AuthScreen: React.FC = () => {
             {mode !== 'reset' && (
               <>
                 <div className="my-4 flex items-center gap-3">
-                  <div className="h-px flex-1 bg-slate-200" />
-                  <span className="text-xs text-slate-400">oder</span>
-                  <div className="h-px flex-1 bg-slate-200" />
+                  <div className="h-px flex-1 bg-slate-200 dark:bg-slate-800" />
+                  <span className="text-xs text-slate-400 dark:text-slate-500">{copy.orDivider}</span>
+                  <div className="h-px flex-1 bg-slate-200 dark:bg-slate-800" />
                 </div>
 
                 <button
                   type="button"
                   onClick={handleGoogleSignIn}
                   disabled={submitting}
-                  className="w-full py-2.5 px-4 bg-white border border-slate-200 hover:bg-slate-50 text-slate-800 text-sm font-medium rounded-lg transition-colors"
+                  className="w-full py-2.5 px-4 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-sm font-medium rounded-lg transition-colors"
                 >
                   {t.auth.googleAction}
                 </button>
@@ -358,7 +493,7 @@ export const AuthScreen: React.FC = () => {
                     setMode('register');
                     setError(null);
                   }}
-                  className="text-xs font-medium text-slate-600 hover:text-slate-900"
+                  className="text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100"
                 >
                   {t.auth.switchToRegister}
                 </button>
@@ -369,34 +504,34 @@ export const AuthScreen: React.FC = () => {
                     setMode('login');
                     setError(null);
                   }}
-                  className="text-xs font-medium text-slate-600 hover:text-slate-900"
+                  className="text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100"
                 >
                   {mode === 'reset' ? t.auth.backToLogin : t.auth.switchToLogin}
                 </button>
               )}
             </div>
 
-            <div className="mt-6 pt-5 border-t border-slate-100">
-              <p className="text-xs text-slate-500 mb-2.5">{t.auth.previewCta}</p>
+            <div className="mt-6 pt-5 border-t border-slate-100 dark:border-slate-800">
+              <p className="text-xs text-slate-500 dark:text-slate-400 mb-2.5">{t.auth.previewCta}</p>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <button
                   type="button"
                   onClick={() => enterPreviewMode('trainer')}
-                  className="px-2.5 py-2 text-xs font-medium bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-lg transition-colors whitespace-nowrap"
+                  className="px-2.5 py-2 text-xs font-medium bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 rounded-lg transition-colors whitespace-nowrap"
                 >
                   {t.auth.previewTrainer}
                 </button>
                 <button
                   type="button"
                   onClick={() => enterPreviewMode('athlete')}
-                  className="px-2.5 py-2 text-xs font-medium bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-lg transition-colors whitespace-nowrap"
+                  className="px-2.5 py-2 text-xs font-medium bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 rounded-lg transition-colors whitespace-nowrap"
                 >
                   {t.auth.previewAthlete}
                 </button>
                 <button
                   type="button"
                   onClick={() => enterPreviewMode('admin')}
-                  className="px-2.5 py-2 text-xs font-medium bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-lg transition-colors whitespace-nowrap"
+                  className="px-2.5 py-2 text-xs font-medium bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 rounded-lg transition-colors whitespace-nowrap"
                 >
                   {t.auth.previewAdmin}
                 </button>
@@ -406,11 +541,11 @@ export const AuthScreen: React.FC = () => {
         </section>
 
         <section className="lg:col-span-6 flex items-stretch">
-          <div className="relative w-full rounded-xl overflow-hidden border border-slate-200 bg-slate-900 min-h-[440px]">
+          <div className="relative w-full rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-900 min-h-[440px]">
             {!imgFailed ? (
               <img
-                src="/src/assets/images/hero_studio_training_1795400778525.jpg"
-                alt="Minimalistisches deutsches Personal-Training-Studio mit Langhanteln und Turnringen"
+                src={heroStudioImg}
+                alt={copy.heroAlt}
                 referrerPolicy="no-referrer"
                 onError={() => setImgFailed(true)}
                 className="w-full h-full object-cover"

@@ -75,6 +75,23 @@
       },
       "required": ["trainerId", "athleteId", "athleteName", "title", "muscleGroup", "scheduledDate", "status", "exercises", "createdAt", "updatedAt"]
     },
+    "WorkoutTemplate": {
+      "title": "WorkoutTemplate",
+      "description": "Trainer-owned reusable workout program template for rapid customization and assignment to athletes.",
+      "type": "object",
+      "properties": {
+        "trainerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 600 },
+        "muscleGroup": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "targetLevel": { "type": "string", "enum": ["Anfänger", "Fortgeschritten", "Profi"] },
+        "estimatedDurationMin": { "type": "integer" },
+        "exercises": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["trainerId", "title", "muscleGroup", "exercises", "createdAt", "updatedAt"]
+    },
     "WorkoutLog": {
       "title": "WorkoutLog",
       "description": "Completed exercise log recording actual load, reps, sets, and volume for progression tracking.",
@@ -93,7 +110,25 @@
         "notes": { "type": "string", "maxLength": 300 },
         "createdAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["athleteId", "trainerId", "workoutId", "workoutTitle", "exerciseName", "setsCompleted", "repsCompleted", "loadKg", "volumeKg", "loggedDate", "createdAt"]
+      "required": ["athleteId", "workoutTitle", "exerciseName", "setsCompleted", "repsCompleted", "loadKg", "volumeKg", "loggedDate", "createdAt"]
+    },
+    "TrainingSession": {
+      "title": "TrainingSession",
+      "description": "User-saved training session captured directly from the WorkoutBuilder with exercises, sets, reps, load, and total volume.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "muscleGroup": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "sessionDate": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "maxLength": 10 },
+        "notes": { "type": "string", "maxLength": 600 },
+        "exercises": { "type": "array" },
+        "totalVolumeKg": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "muscleGroup", "sessionDate", "exercises", "totalVolumeKg", "createdAt", "updatedAt"]
     },
     "Conversation": {
       "title": "Conversation",
@@ -117,17 +152,38 @@
     },
     "ChatMessage": {
       "title": "ChatMessage",
-      "description": "Individual message within a private conversation.",
+      "description": "Individual message within a private conversation supporting text, optional photo/PDF/video attachment, and WhatsApp-style deletion metadata.",
       "type": "object",
       "properties": {
         "conversationId": { "type": "string", "minLength": 1, "maxLength": 260 },
         "senderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "recipientId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "senderName": { "type": "string", "minLength": 1, "maxLength": 80 },
-        "text": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "text": { "type": "string", "minLength": 0, "maxLength": 2000 },
+        "attachment": { "type": "object", "description": "Optional photo, PDF, or video attachment metadata backed by authenticated /api/chat-media URLs, Storage URLs, or legacy mediaChunks." },
+        "deletedForEveryone": { "type": "boolean", "description": "True when the sender deleted this message for all participants (tombstone)." },
+        "deletedAt": { "type": "string", "format": "date-time", "description": "Timestamp when the message was deleted for everyone." },
+        "deletedForUsers": { "type": "array", "description": "Participant UIDs who hid this message via Delete for Me." },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["conversationId", "senderId", "recipientId", "senderName", "text", "createdAt"]
+    },
+    "ChatMediaChunk": {
+      "title": "ChatMediaChunk",
+      "description": "Immutable base64 media chunk belonging to a chat attachment inside a private conversation.",
+      "type": "object",
+      "properties": {
+        "mediaId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "conversationId": { "type": "string", "minLength": 1, "maxLength": 260 },
+        "senderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recipientId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "chunkIndex": { "type": "integer" },
+        "totalChunks": { "type": "integer" },
+        "mimeType": { "type": "string", "enum": ["image/jpeg", "image/png", "image/webp", "application/pdf", "video/mp4", "video/webm", "video/quicktime"] },
+        "data": { "type": "string", "minLength": 1, "maxLength": 900000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["mediaId", "conversationId", "senderId", "recipientId", "chunkIndex", "totalChunks", "mimeType", "data", "createdAt"]
     },
     "ActivityEvent": {
       "title": "ActivityEvent",
@@ -192,6 +248,76 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["name", "muscleGroup", "equipment", "difficulty", "description", "instructions", "videoUrl", "defaultSets", "defaultReps", "defaultRestSec", "createdBy", "createdAt", "updatedAt"]
+    },
+    "NutritionLog": {
+      "title": "NutritionLog",
+      "description": "Athlete meal/food nutrition log tracking daily caloric and macronutrient intake aligned with training days.",
+      "type": "object",
+      "properties": {
+        "athleteId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "trainerId": { "type": "string", "maxLength": 128 },
+        "loggedDate": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "maxLength": 10 },
+        "mealType": { "type": "string", "enum": ["breakfast", "lunch", "dinner", "snack", "pre_post_workout"] },
+        "foodName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "calories": { "type": "number" },
+        "proteinG": { "type": "number" },
+        "carbsG": { "type": "number" },
+        "fatG": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["athleteId", "loggedDate", "mealType", "foodName", "calories", "proteinG", "carbsG", "fatG", "createdAt", "updatedAt"]
+    },
+    "NutritionTarget": {
+      "title": "NutritionTarget",
+      "description": "Per-athlete daily caloric and macronutrient targets including training-day calorie adjustment.",
+      "type": "object",
+      "properties": {
+        "athleteId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "trainerId": { "type": "string", "maxLength": 128 },
+        "dailyCalories": { "type": "integer" },
+        "trainingDayBonusCalories": { "type": "integer" },
+        "proteinG": { "type": "integer" },
+        "carbsG": { "type": "integer" },
+        "fatG": { "type": "integer" },
+        "waterTargetMl": { "type": "integer" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["athleteId", "dailyCalories", "trainingDayBonusCalories", "proteinG", "carbsG", "fatG", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "WaterLog": {
+      "title": "WaterLog",
+      "description": "Athlete daily water intake entry measured in milliliters for daily hydration progress and weekly summaries.",
+      "type": "object",
+      "properties": {
+        "athleteId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "trainerId": { "type": "string", "maxLength": 128 },
+        "loggedDate": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "maxLength": 10 },
+        "amountMl": { "type": "integer" },
+        "note": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["athleteId", "loggedDate", "amountMl", "createdAt", "updatedAt"]
+    },
+    "BodyMetricLog": {
+      "title": "BodyMetricLog",
+      "description": "Athlete weight (kg) and body fat percentage (%) check-in entry for tracking body composition trends over time.",
+      "type": "object",
+      "properties": {
+        "athleteId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "trainerId": { "type": "string", "maxLength": 128 },
+        "loggedDate": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "maxLength": 10 },
+        "weightKg": { "type": "number" },
+        "bodyFatPct": { "type": "number" },
+        "note": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["athleteId", "loggedDate", "weightKg", "bodyFatPct", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -211,9 +337,17 @@
       "schema": { "$ref": "#/entities/WorkoutPlan" },
       "description": "Personalized workout plans assigned by trainers to athletes."
     },
+    "/workoutTemplates/{templateId}": {
+      "schema": { "$ref": "#/entities/WorkoutTemplate" },
+      "description": "Reusable trainer workout templates for rapid athlete program assignment."
+    },
     "/workoutLogs/{logId}": {
       "schema": { "$ref": "#/entities/WorkoutLog" },
       "description": "Logged exercise execution records for athlete progress charts and history."
+    },
+    "/trainingSessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/TrainingSession" },
+      "description": "Personal training sessions saved directly from the WorkoutBuilder for the current user."
     },
     "/conversations/{conversationId}": {
       "schema": { "$ref": "#/entities/Conversation" },
@@ -222,6 +356,10 @@
     "/conversations/{conversationId}/messages/{messageId}": {
       "schema": { "$ref": "#/entities/ChatMessage" },
       "description": "Messages belonging to a private 1-on-1 conversation."
+    },
+    "/conversations/{conversationId}/mediaChunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/ChatMediaChunk" },
+      "description": "Participant-only chunked base64 payloads for photo, PDF, and video chat attachments."
     },
     "/activities/{activityId}": {
       "schema": { "$ref": "#/entities/ActivityEvent" },
@@ -238,6 +376,22 @@
     "/exercises/{exerciseId}": {
       "schema": { "$ref": "#/entities/LibraryExercise" },
       "description": "Custom exercises added by trainers to the exercise library."
+    },
+    "/nutritionLogs/{logId}": {
+      "schema": { "$ref": "#/entities/NutritionLog" },
+      "description": "Daily meal entries logged by athletes for calorie and macronutrient tracking."
+    },
+    "/nutritionTargets/{athleteId}": {
+      "schema": { "$ref": "#/entities/NutritionTarget" },
+      "description": "Daily calorie, macronutrient, and hydration targets per athlete with training-day adjustments."
+    },
+    "/waterLogs/{logId}": {
+      "schema": { "$ref": "#/entities/WaterLog" },
+      "description": "Daily hydration intake logs recorded by athletes for progress bars and weekly summaries."
+    },
+    "/bodyMetrics/{logId}": {
+      "schema": { "$ref": "#/entities/BodyMetricLog" },
+      "description": "Body weight and body fat percentage check-in logs for athlete dashboard trend charts."
     }
   }
 }

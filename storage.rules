@@ -1,0 +1,390 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    // -------------------------------------------------------------------------
+    // Global Default-Deny Safety Net
+    // Any unlisted path, root file, or multi-segment traversal is denied.
+    // -------------------------------------------------------------------------
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Identity, Role & Path Hardening Helpers
+    // Note: Cloud Firestore in this project uses a named database
+    // (`ai-studio-78b70e8c-f629-47a3-8142-cd3a176d2538`). Because Storage Rules
+    // cross-service `firestore.get()` only supports `(default)`, authorization
+    // here relies strictly on verified Firebase Auth tokens, optional server-
+    // minted Custom Claims (`role`, `status`, `trainerId`, `linkedAthletes`),
+    // and canonical path-bound ownership — never on unverified client metadata.
+    // -------------------------------------------------------------------------
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isNotBlocked() {
+      return isSignedIn()
+        && (!('status' in request.auth.token) || request.auth.token.status != 'blocked');
+    }
+
+    function isBootstrappedAdmin() {
+      return isSignedIn()
+        && request.auth.token.email == 'victormonteiroloster@gmail.com'
+        && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin()
+        || (isSignedIn() && 'role' in request.auth.token && request.auth.token.role == 'admin');
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    // Single-segment filename whitelist: blocks "..", slashes, spaces, and hidden dotfiles
+    function isValidFileName(fileName) {
+      return fileName is string
+        && fileName.size() >= 3
+        && fileName.size() <= 128
+        && fileName.matches('^[a-zA-Z0-9][a-zA-Z0-9._\\-]*$')
+        && !fileName.matches('.*\\.\\..*');
+    }
+
+    function isImageExtension(fileName) {
+      return fileName.matches('.*\\.(jpg|jpeg|png|webp|JPG|JPEG|PNG|WEBP)$');
+    }
+
+    function isPdfExtension(fileName) {
+      return fileName.matches('.*\\.(pdf|PDF)$');
+    }
+
+    function isVideoExtension(fileName) {
+      return fileName.matches('.*\\.(mp4|m4v|webm|mov|MP4|M4V|WEBM|MOV)$');
+    }
+
+    // Strict MIME + extension + byte-size validation (blocks SVG/HTML/JS/executables)
+    function isValidImageUpload(fileName, maxBytes) {
+      return request.resource != null
+        && isValidFileName(fileName)
+        && isImageExtension(fileName)
+        && request.resource.size > 0
+        && request.resource.size <= maxBytes
+        && request.resource.contentType is string
+        && request.resource.contentType in ['image/jpeg', 'image/png', 'image/webp'];
+    }
+
+    function isValidDocumentUpload(fileName, maxBytes) {
+      return request.resource != null
+        && isValidFileName(fileName)
+        && isPdfExtension(fileName)
+        && request.resource.size > 0
+        && request.resource.size <= maxBytes
+        && request.resource.contentType is string
+        && request.resource.contentType == 'application/pdf';
+    }
+
+    function isValidVideoUpload(fileName, maxBytes) {
+      return request.resource != null
+        && isValidFileName(fileName)
+        && isVideoExtension(fileName)
+        && request.resource.size > 0
+        && request.resource.size <= maxBytes
+        && request.resource.contentType is string
+        && request.resource.contentType in ['video/mp4', 'video/webm', 'video/quicktime'];
+    }
+
+    function isValidMediaOrPdfUpload(fileName, maxImageBytes, maxPdfBytes) {
+      return isValidImageUpload(fileName, maxImageBytes)
+        || isValidDocumentUpload(fileName, maxPdfBytes);
+    }
+
+    function isValidChatAttachmentUpload(fileName, maxImageBytes, maxPdfBytes, maxVideoBytes) {
+      return isValidImageUpload(fileName, maxImageBytes)
+        || isValidDocumentUpload(fileName, maxPdfBytes)
+        || isValidVideoUpload(fileName, maxVideoBytes);
+    }
+
+    function hasValidUploadMetadata(expectedUploaderUid) {
+      return request.resource.metadata == null
+        || (
+          request.resource.metadata.size() <= 8
+          && (!('uploadedBy' in request.resource.metadata) || request.resource.metadata.uploadedBy == expectedUploaderUid)
+        );
+    }
+
+    function isValidProfilePhotoMetadata(userId) {
+      return hasValidUploadMetadata(userId)
+        && (
+          request.resource.metadata == null
+          || !('visibility' in request.resource.metadata)
+          || request.resource.metadata.visibility in ['private', 'connections', 'directory']
+        );
+    }
+
+    function isTrainerRoleEligible() {
+      return !('role' in request.auth.token) || request.auth.token.role in ['trainer', 'admin'];
+    }
+
+    function isAthleteRoleEligible() {
+      return !('role' in request.auth.token) || request.auth.token.role in ['athlete', 'admin'];
+    }
+
+    // Server-signed Custom Claim check for linked trainer reading athlete's private files
+    function isLinkedTrainerClaim(athleteId) {
+      return isSignedIn()
+        && isNotBlocked()
+        && 'role' in request.auth.token
+        && request.auth.token.role == 'trainer'
+        && 'linkedAthletes' in request.auth.token
+        && athleteId in request.auth.token.linkedAthletes;
+    }
+
+    function trainerCanAccessLinkedAthlete(athleteId) {
+      return !('linkedAthletes' in request.auth.token)
+        || athleteId in request.auth.token.linkedAthletes;
+    }
+
+    function athleteMatchesTrainerClaim(trainerId) {
+      return !('trainerId' in request.auth.token)
+        || request.auth.token.trainerId == trainerId;
+    }
+
+    function isConversationParticipant(conversationId) {
+      return isSignedIn()
+        && isNotBlocked()
+        && isValidId(conversationId)
+        && conversationId.split('_').size() == 2
+        && conversationId.split('_').hasAny([request.auth.uid]);
+    }
+
+    // -------------------------------------------------------------------------
+    // 1. User Profile Photos (/users/{userId}/profile/{fileName})
+    // - Never publicly readable (requires authentication).
+    // - Owner controls upload/update/delete (max 5 MB, JPEG/PNG/WebP only).
+    // - Respects owner-chosen visibility metadata ('private' default, 'connections', 'directory').
+    // -------------------------------------------------------------------------
+    match /users/{userId}/profile/{fileName} {
+      allow list: if isSignedIn()
+        && isNotBlocked()
+        && isValidId(userId)
+        && (isOwner(userId) || isAdmin());
+
+      allow get: if isSignedIn()
+        && isNotBlocked()
+        && isValidId(userId)
+        && isValidFileName(fileName)
+        && (
+          isOwner(userId)
+          || isAdmin()
+          || isLinkedTrainerClaim(userId)
+          || (
+            resource != null
+            && resource.metadata != null
+            && 'visibility' in resource.metadata
+            && resource.metadata.visibility == 'directory'
+          )
+        );
+
+      allow create, update: if isOwner(userId)
+        && isNotBlocked()
+        && isValidId(userId)
+        && isValidImageUpload(fileName, 5 * 1024 * 1024)
+        && isValidProfilePhotoMetadata(userId);
+
+      allow delete: if isValidId(userId)
+        && isValidFileName(fileName)
+        && ((isOwner(userId) && isNotBlocked()) || isAdmin());
+    }
+
+    // -------------------------------------------------------------------------
+    // 2. Private User Files (/users/{userId}/private/{fileName})
+    // - Strictly private: owner, admin, or linked trainer (via signed claim).
+    // - Allows images (<= 10 MB) and PDFs (<= 15 MB).
+    // -------------------------------------------------------------------------
+    match /users/{userId}/private/{fileName} {
+      allow list: if isSignedIn()
+        && isNotBlocked()
+        && isValidId(userId)
+        && (isOwner(userId) || isAdmin() || isLinkedTrainerClaim(userId));
+
+      allow get: if isSignedIn()
+        && isNotBlocked()
+        && isValidId(userId)
+        && isValidFileName(fileName)
+        && (isOwner(userId) || isAdmin() || isLinkedTrainerClaim(userId));
+
+      allow create, update: if isOwner(userId)
+        && isNotBlocked()
+        && isValidId(userId)
+        && isValidMediaOrPdfUpload(fileName, 10 * 1024 * 1024, 15 * 1024 * 1024)
+        && hasValidUploadMetadata(userId);
+
+      allow delete: if isValidId(userId)
+        && isValidFileName(fileName)
+        && ((isOwner(userId) && isNotBlocked()) || isAdmin());
+    }
+
+    // -------------------------------------------------------------------------
+    // 3a. Trainer-Shared Coaching Files (/coaching/{trainerId}/{athleteId}/from-trainer/{fileName})
+    // - Only the owning trainer (or admin) can upload, modify, or delete.
+    // - Readable only by that trainer, that athlete, or an admin.
+    // -------------------------------------------------------------------------
+    match /coaching/{trainerId}/{athleteId}/from-trainer/{fileName} {
+      allow list: if isSignedIn()
+        && isNotBlocked()
+        && isValidId(trainerId)
+        && isValidId(athleteId)
+        && trainerId != athleteId
+        && (
+          isAdmin()
+          || (isOwner(trainerId) && isTrainerRoleEligible() && trainerCanAccessLinkedAthlete(athleteId))
+          || (isOwner(athleteId) && isAthleteRoleEligible() && athleteMatchesTrainerClaim(trainerId))
+        );
+
+      allow get: if isSignedIn()
+        && isNotBlocked()
+        && isValidId(trainerId)
+        && isValidId(athleteId)
+        && trainerId != athleteId
+        && isValidFileName(fileName)
+        && (
+          isAdmin()
+          || (isOwner(trainerId) && isTrainerRoleEligible() && trainerCanAccessLinkedAthlete(athleteId))
+          || (isOwner(athleteId) && isAthleteRoleEligible() && athleteMatchesTrainerClaim(trainerId))
+        );
+
+      allow create, update: if isOwner(trainerId)
+        && isNotBlocked()
+        && isValidId(trainerId)
+        && isValidId(athleteId)
+        && trainerId != athleteId
+        && isTrainerRoleEligible()
+        && trainerCanAccessLinkedAthlete(athleteId)
+        && isValidMediaOrPdfUpload(fileName, 10 * 1024 * 1024, 15 * 1024 * 1024)
+        && hasValidUploadMetadata(trainerId);
+
+      allow delete: if isValidId(trainerId)
+        && isValidId(athleteId)
+        && isValidFileName(fileName)
+        && (
+          isAdmin()
+          || (isOwner(trainerId) && isNotBlocked() && isTrainerRoleEligible())
+        );
+    }
+
+    // -------------------------------------------------------------------------
+    // 3b. Athlete-Shared Coaching Files (/coaching/{trainerId}/{athleteId}/from-athlete/{fileName})
+    // - Only the owning athlete can upload, modify, or delete.
+    // - Readable by the owning athlete, the designated responsible trainer, or admin.
+    // -------------------------------------------------------------------------
+    match /coaching/{trainerId}/{athleteId}/from-athlete/{fileName} {
+      allow list: if isSignedIn()
+        && isNotBlocked()
+        && isValidId(trainerId)
+        && isValidId(athleteId)
+        && trainerId != athleteId
+        && (
+          isAdmin()
+          || (isOwner(athleteId) && isAthleteRoleEligible() && athleteMatchesTrainerClaim(trainerId))
+          || (isOwner(trainerId) && isTrainerRoleEligible() && trainerCanAccessLinkedAthlete(athleteId))
+        );
+
+      allow get: if isSignedIn()
+        && isNotBlocked()
+        && isValidId(trainerId)
+        && isValidId(athleteId)
+        && trainerId != athleteId
+        && isValidFileName(fileName)
+        && (
+          isAdmin()
+          || (isOwner(athleteId) && isAthleteRoleEligible() && athleteMatchesTrainerClaim(trainerId))
+          || (isOwner(trainerId) && isTrainerRoleEligible() && trainerCanAccessLinkedAthlete(athleteId))
+        );
+
+      allow create, update: if isOwner(athleteId)
+        && isNotBlocked()
+        && isValidId(trainerId)
+        && isValidId(athleteId)
+        && trainerId != athleteId
+        && isAthleteRoleEligible()
+        && athleteMatchesTrainerClaim(trainerId)
+        && isValidMediaOrPdfUpload(fileName, 10 * 1024 * 1024, 15 * 1024 * 1024)
+        && hasValidUploadMetadata(athleteId);
+
+      allow delete: if isValidId(trainerId)
+        && isValidId(athleteId)
+        && isValidFileName(fileName)
+        && (
+          isAdmin()
+          || (isOwner(athleteId) && isNotBlocked() && isAthleteRoleEligible())
+        );
+    }
+
+    // -------------------------------------------------------------------------
+    // 4. Trainer Private Templates & Materials (/trainers/{trainerId}/templates/{fileName})
+    // - Strictly accessible and editable only by the owning trainer or admin.
+    // -------------------------------------------------------------------------
+    match /trainers/{trainerId}/templates/{fileName} {
+      allow list: if isSignedIn()
+        && isNotBlocked()
+        && isValidId(trainerId)
+        && ((isOwner(trainerId) && isTrainerRoleEligible()) || isAdmin());
+
+      allow get: if isSignedIn()
+        && isNotBlocked()
+        && isValidId(trainerId)
+        && isValidFileName(fileName)
+        && ((isOwner(trainerId) && isTrainerRoleEligible()) || isAdmin());
+
+      allow create, update: if isOwner(trainerId)
+        && isNotBlocked()
+        && isValidId(trainerId)
+        && isTrainerRoleEligible()
+        && isValidMediaOrPdfUpload(fileName, 10 * 1024 * 1024, 15 * 1024 * 1024)
+        && hasValidUploadMetadata(trainerId);
+
+      allow delete: if isValidId(trainerId)
+        && isValidFileName(fileName)
+        && (isAdmin() || (isOwner(trainerId) && isNotBlocked() && isTrainerRoleEligible()));
+    }
+
+    // -------------------------------------------------------------------------
+    // 5. Private Chat Attachments (/conversations/{conversationId}/{senderId}/{fileName})
+    // - Only the two participants encoded in conversationId can read/list.
+    // - Only senderId (who must also be a participant) can upload or delete.
+    // - Immutable once uploaded (allow update: if false).
+    // -------------------------------------------------------------------------
+    match /conversations/{conversationId}/{senderId}/{fileName} {
+      allow list: if isValidId(senderId)
+        && (isConversationParticipant(conversationId) || isAdmin());
+
+      allow get: if isValidId(senderId)
+        && isValidFileName(fileName)
+        && (isConversationParticipant(conversationId) || isAdmin());
+
+      allow create: if isOwner(senderId)
+        && isValidId(senderId)
+        && isConversationParticipant(conversationId)
+        && isValidChatAttachmentUpload(fileName, 50 * 1024 * 1024, 50 * 1024 * 1024, 50 * 1024 * 1024)
+        && hasValidUploadMetadata(senderId);
+
+      allow update: if false;
+
+      allow delete: if isValidId(senderId)
+        && isValidFileName(fileName)
+        && (
+          isAdmin()
+          || (isOwner(senderId) && isConversationParticipant(conversationId))
+        );
+    }
+  }
+}

@@ -1,6 +1,7 @@
 export type UserRole = 'trainer' | 'athlete' | 'admin';
 export type AccountStatus = 'active' | 'blocked';
 export type AppLanguage = 'de' | 'en' | 'pt';
+export type AppTheme = 'light' | 'dark';
 export type WorkoutStatus = 'planned' | 'in_progress' | 'completed';
 export type ActivityType =
   | 'workout_created'
@@ -105,10 +106,37 @@ export interface WorkoutPlan {
   updatedAt: string;
 }
 
+export interface WorkoutTemplate {
+  id: string;
+  trainerId: string;
+  title: string;
+  description?: string;
+  muscleGroup: string;
+  targetLevel?: ExerciseDifficulty;
+  estimatedDurationMin?: number;
+  exercises: WorkoutExercise[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TrainingSession {
+  id: string;
+  userId: string;
+  userName?: string;
+  title: string;
+  muscleGroup: string;
+  sessionDate: string; // YYYY-MM-DD
+  notes?: string;
+  exercises: WorkoutExercise[];
+  totalVolumeKg: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface WorkoutLog {
   id: string;
   athleteId: string;
-  trainerId: string;
+  trainerId?: string;
   workoutId: string;
   workoutTitle: string;
   exerciseName: string;
@@ -137,6 +165,19 @@ export interface Conversation {
   updatedAt: string;
 }
 
+export type ChatAttachmentKind = 'image' | 'pdf' | 'video';
+
+export interface ChatAttachment {
+  kind: ChatAttachmentKind;
+  url?: string;
+  mediaId?: string;
+  chunkCount?: number;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  storagePath?: string;
+}
+
 export interface ChatMessage {
   id: string;
   conversationId: string;
@@ -144,6 +185,10 @@ export interface ChatMessage {
   recipientId: string;
   senderName: string;
   text: string;
+  attachment?: ChatAttachment;
+  deletedForEveryone?: boolean;
+  deletedAt?: string;
+  deletedForUsers?: string[];
   createdAt: string;
 }
 
@@ -185,3 +230,62 @@ export interface AppNotification {
   updatedAt: string;
 }
 
+export type MealCategory =
+  | 'breakfast'
+  | 'lunch'
+  | 'dinner'
+  | 'snack'
+  | 'pre_post_workout';
+
+export interface NutritionLog {
+  id: string;
+  athleteId: string;
+  trainerId?: string;
+  loggedDate: string; // YYYY-MM-DD
+  mealType: MealCategory;
+  foodName: string;
+  calories: number;
+  proteinG: number;
+  carbsG: number;
+  fatG: number;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface NutritionTarget {
+  athleteId: string;
+  trainerId?: string;
+  dailyCalories: number;
+  trainingDayBonusCalories: number;
+  proteinG: number;
+  carbsG: number;
+  fatG: number;
+  waterTargetMl?: number;
+  updatedBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WaterIntakeLog {
+  id: string;
+  athleteId: string;
+  trainerId?: string;
+  loggedDate: string; // YYYY-MM-DD
+  amountMl: number;
+  note?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface BodyMetricLog {
+  id: string;
+  athleteId: string;
+  trainerId?: string;
+  loggedDate: string; // YYYY-MM-DD
+  weightKg: number;
+  bodyFatPct: number;
+  note?: string;
+  createdAt: string;
+  updatedAt: string;
+}

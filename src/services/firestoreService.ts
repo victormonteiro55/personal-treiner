@@ -1,13 +1,14 @@
 import {
   Timestamp,
+  arrayUnion,
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
   limit,
   onSnapshot,
-  orderBy,
   query,
   serverTimestamp,
   setDoc,
@@ -15,29 +16,68 @@ import {
   where,
   type Unsubscribe,
 } from 'firebase/firestore';
-import { OperationType, db, handleFirestoreError } from '../lib/firebase';
+import {
+  OperationType,
+  auth,
+  db,
+  handleFirestoreError,
+  isQuotaExceededActive,
+  markQuotaExceededIfApplicable,
+} from '../lib/firebase';
+
+function assertQuotaAvailable(operationType: OperationType, path: string): void {
+  if (isQuotaExceededActive()) {
+    handleFirestoreError(
+      new Error('resource-exhausted: Quota limit exceeded for free tier database.'),
+      operationType,
+      path
+    );
+  }
+}
 import type {
   AccountStatus,
   ActivityEvent,
   ActivityType,
   AppLanguage,
   AppNotification,
+  BodyMetricLog,
+  ChatAttachment,
+  ChatAttachmentKind,
   ChatMessage,
   ClientRosterEntry,
   Conversation,
   ExerciseDifficulty,
   LibraryExercise,
+  MealCategory,
   NotificationTargetView,
   NotificationType,
+  NutritionLog,
+  NutritionTarget,
+  TrainingSession,
   UserDirectoryEntry,
   UserProfile,
   UserRole,
+  WaterIntakeLog,
   WorkoutExercise,
   WorkoutLog,
   WorkoutPlan,
+  WorkoutTemplate,
 } from '../types/fitness';
+import { computeTrainingSessionVolume } from '../utils/analytics';
+import {
+  formatAttachmentPreviewLabel,
+  formatDeletedMessagePreview,
+  isDirectAttachmentUrl,
+  isSafeAttachmentUrl,
+  isValidChatMediaApiUrl,
+  reassembleBase64Chunks,
+  validateChatMediaFile,
+} from '../utils/messaging';
 import {
   BLUEPRINT_LIMITS,
+  BODY_METRIC_LIMITS,
+  NUTRITION_LIMITS,
+  WATER_LIMITS,
   buildConversationId,
   isValidHttpsUrl,
   normalizeExerciseInput,
@@ -121,12 +161,51 @@ function mapWorkout(id: string, data: Record<string, unknown>): WorkoutPlan {
   };
 }
 
+function mapWorkoutTemplate(id: string, data: Record<string, unknown>): WorkoutTemplate {
+  const rawExercises = Array.isArray(data.exercises) ? data.exercises : [];
+  return {
+    id,
+    trainerId: String(data.trainerId ?? ''),
+    title: String(data.title ?? ''),
+    description: typeof data.description === 'string' ? data.description : undefined,
+    muscleGroup: String(data.muscleGroup ?? ''),
+    targetLevel:
+      data.targetLevel === 'Anfänger' ||
+      data.targetLevel === 'Fortgeschritten' ||
+      data.targetLevel === 'Profi'
+        ? data.targetLevel
+        : undefined,
+    estimatedDurationMin:
+      typeof data.estimatedDurationMin === 'number' ? data.estimatedDurationMin : undefined,
+    exercises: rawExercises.map((ex, idx) => normalizeExerciseInput(ex as Partial<WorkoutExercise>, idx)),
+    createdAt: tsToIso(data.createdAt),
+    updatedAt: tsToIso(data.updatedAt),
+  };
+}
+
+function mapTrainingSession(id: string, data: Record<string, unknown>): TrainingSession {
+  const rawExercises = Array.isArray(data.exercises) ? data.exercises : [];
+  return {
+    id,
+    userId: String(data.userId ?? ''),
+    userName: typeof data.userName === 'string' && data.userName.trim() ? data.userName : undefined,
+    title: String(data.title ?? ''),
+    muscleGroup: String(data.muscleGroup ?? ''),
+    sessionDate: String(data.sessionDate ?? ''),
+    notes: typeof data.notes === 'string' && data.notes.trim() ? data.notes : undefined,
+    exercises: rawExercises.map((ex, idx) => normalizeExerciseInput(ex as Partial<WorkoutExercise>, idx)),
+    totalVolumeKg: Number(data.totalVolumeKg ?? 0),
+    createdAt: tsToIso(data.createdAt),
+    updatedAt: tsToIso(data.updatedAt),
+  };
+}
+
 function mapWorkoutLog(id: string, data: Record<string, unknown>): WorkoutLog {
   return {
     id,
     athleteId: String(data.athleteId ?? ''),
-    trainerId: String(data.trainerId ?? ''),
-    workoutId: String(data.workoutId ?? ''),
+    trainerId: typeof data.trainerId === 'string' && data.trainerId.trim() ? data.trainerId : undefined,
+    workoutId: typeof data.workoutId === 'string' && data.workoutId.trim() ? data.workoutId : 'standalone',
     workoutTitle: String(data.workoutTitle ?? ''),
     exerciseName: String(data.exerciseName ?? ''),
     setsCompleted: Number(data.setsCompleted ?? 0),
@@ -157,7 +236,52 @@ function mapConversation(id: string, data: Record<string, unknown>): Conversatio
   };
 }
 
+function mapChatAttachment(raw: unknown): ChatAttachment | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  const kind = obj.kind;
+  const url = typeof obj.url === 'string' && isSafeAttachmentUrl(obj.url) ? obj.url : undefined;
+  const mediaId =
+    typeof obj.mediaId === 'string' && /^[a-zA-Z0-9_-]{4,128}$/.test(obj.mediaId)
+      ? obj.mediaId
+      : undefined;
+  const rawChunkCount = obj.chunkCount !== undefined ? Number(obj.chunkCount) : undefined;
+  const chunkCount =
+    rawChunkCount !== undefined && Number.isInteger(rawChunkCount) && rawChunkCount >= 1 && rawChunkCount <= 100
+      ? rawChunkCount
+      : undefined;
+  const fileName = typeof obj.fileName === 'string' ? obj.fileName : '';
+  const mimeType = typeof obj.mimeType === 'string' ? obj.mimeType : '';
+  const sizeBytes = Number(obj.sizeBytes ?? 0);
+  const hasValidChunkSource = Boolean(mediaId && chunkCount);
+  if (
+    (kind !== 'image' && kind !== 'pdf' && kind !== 'video') ||
+    (!url && !hasValidChunkSource) ||
+    !fileName ||
+    !mimeType ||
+    !Number.isFinite(sizeBytes) ||
+    sizeBytes <= 0
+  ) {
+    return undefined;
+  }
+  return {
+    kind,
+    ...(url ? { url } : {}),
+    ...(mediaId && chunkCount ? { mediaId, chunkCount } : {}),
+    fileName,
+    mimeType,
+    sizeBytes,
+    storagePath: typeof obj.storagePath === 'string' ? obj.storagePath : undefined,
+  };
+}
+
 function mapMessage(id: string, data: Record<string, unknown>): ChatMessage {
+  const attachment = mapChatAttachment(data.attachment);
+  const deletedForEveryone = data.deletedForEveryone === true;
+  const deletedAt = data.deletedAt ? tsToIso(data.deletedAt) : undefined;
+  const deletedForUsers = Array.isArray(data.deletedForUsers)
+    ? data.deletedForUsers.filter((u): u is string => typeof u === 'string' && u.length > 0)
+    : undefined;
   return {
     id,
     conversationId: String(data.conversationId ?? ''),
@@ -165,6 +289,10 @@ function mapMessage(id: string, data: Record<string, unknown>): ChatMessage {
     recipientId: String(data.recipientId ?? ''),
     senderName: String(data.senderName ?? ''),
     text: String(data.text ?? ''),
+    ...(attachment ? { attachment } : {}),
+    ...(deletedForEveryone ? { deletedForEveryone } : {}),
+    ...(deletedAt ? { deletedAt } : {}),
+    ...(deletedForUsers && deletedForUsers.length > 0 ? { deletedForUsers } : {}),
     createdAt: tsToIso(data.createdAt),
   };
 }
@@ -278,6 +406,7 @@ export async function createUserProfileAndDirectory(params: {
   }
 
   try {
+    assertQuotaAvailable(OperationType.CREATE, path);
     await setDoc(doc(db, 'users', params.uid), userPayload);
     await setDoc(doc(db, 'userDirectory', params.uid), dirPayload);
     const created = await getUserProfile(params.uid);
@@ -333,6 +462,7 @@ export async function updateOwnProfile(
   }
 
   try {
+    assertQuotaAvailable(OperationType.UPDATE, userPath);
     await updateDoc(doc(db, 'users', uid), userUpdates);
     await updateDoc(doc(db, 'userDirectory', uid), dirUpdates);
   } catch (err) {
@@ -442,7 +572,10 @@ export async function addClientRecord(params: {
   notes?: string;
   targetSessionsPerWeek: number;
 }): Promise<void> {
-  const ref = doc(collection(db, 'clients'));
+  const cleanAthleteUid = params.athleteUid?.trim();
+  const ref = cleanAthleteUid
+    ? doc(db, 'clients', `${params.trainerId}_${cleanAthleteUid}`)
+    : doc(collection(db, 'clients'));
   const payload: Record<string, unknown> = {
     trainerId: params.trainerId,
     name: sanitizeText(params.name, BLUEPRINT_LIMITS.DISPLAY_NAME_MAX),
@@ -452,13 +585,14 @@ export async function addClientRecord(params: {
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
-  if (params.athleteUid?.trim()) {
-    payload.athleteUid = params.athleteUid.trim();
+  if (cleanAthleteUid) {
+    payload.athleteUid = cleanAthleteUid;
   }
   if (params.notes?.trim()) {
     payload.notes = sanitizeText(params.notes, BLUEPRINT_LIMITS.CLIENT_NOTES_MAX);
   }
   try {
+    assertQuotaAvailable(OperationType.CREATE, `clients/${ref.id}`);
     await setDoc(ref, payload);
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, `clients/${ref.id}`);
@@ -467,6 +601,7 @@ export async function addClientRecord(params: {
 
 export async function deleteClientRecord(clientId: string): Promise<void> {
   try {
+    assertQuotaAvailable(OperationType.DELETE, `clients/${clientId}`);
     await deleteDoc(doc(db, 'clients', clientId));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `clients/${clientId}`);
@@ -514,6 +649,7 @@ export async function saveWorkoutPlan(params: {
   const cleanExercises = params.exercises.slice(0, BLUEPRINT_LIMITS.MAX_EXERCISES).map((ex, i) => normalizeExerciseInput(ex, i));
 
   try {
+    assertQuotaAvailable(isNew ? OperationType.CREATE : OperationType.UPDATE, `workouts/${ref.id}`);
     if (isNew) {
       const payload: Record<string, unknown> = {
         trainerId: params.trainerId,
@@ -559,6 +695,7 @@ export async function updateWorkoutProgress(
 ): Promise<void> {
   const cleanExercises = exercises.slice(0, BLUEPRINT_LIMITS.MAX_EXERCISES).map((ex, i) => normalizeExerciseInput(ex, i));
   try {
+    assertQuotaAvailable(OperationType.UPDATE, `workouts/${workoutId}`);
     await updateDoc(doc(db, 'workouts', workoutId), {
       exercises: cleanExercises,
       status,
@@ -571,9 +708,123 @@ export async function updateWorkoutProgress(
 
 export async function deleteWorkoutPlan(workoutId: string): Promise<void> {
   try {
+    assertQuotaAvailable(OperationType.DELETE, `workouts/${workoutId}`);
     await deleteDoc(doc(db, 'workouts', workoutId));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `workouts/${workoutId}`);
+  }
+}
+
+export function subscribeWorkoutTemplates(
+  uid: string,
+  role: UserRole,
+  onUpdate: (templates: WorkoutTemplate[]) => void
+): Unsubscribe {
+  if (role === 'athlete') {
+    onUpdate([]);
+    return () => {};
+  }
+  const q =
+    role === 'admin'
+      ? query(collection(db, 'workoutTemplates'), limit(150))
+      : query(
+          collection(db, 'workoutTemplates'),
+          where('trainerId', '==', uid),
+          limit(150)
+        );
+
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items = snap.docs.map((d) => mapWorkoutTemplate(d.id, d.data()));
+      items.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      onUpdate(items);
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, 'workoutTemplates')
+  );
+}
+
+export async function saveWorkoutTemplate(params: {
+  id?: string;
+  trainerId: string;
+  title: string;
+  description?: string;
+  muscleGroup: string;
+  targetLevel?: ExerciseDifficulty;
+  estimatedDurationMin?: number;
+  exercises: WorkoutExercise[];
+}): Promise<string> {
+  const isNew = !params.id;
+  const ref = isNew
+    ? doc(collection(db, 'workoutTemplates'))
+    : doc(db, 'workoutTemplates', params.id!);
+  const cleanExercises = params.exercises
+    .slice(0, BLUEPRINT_LIMITS.MAX_EXERCISES)
+    .map((ex, i) => normalizeExerciseInput({ ...ex, completed: false }, i));
+
+  const cleanDuration =
+    params.estimatedDurationMin !== undefined && Number.isFinite(params.estimatedDurationMin)
+      ? Math.min(240, Math.max(10, Math.round(params.estimatedDurationMin)))
+      : undefined;
+
+  try {
+    assertQuotaAvailable(
+      isNew ? OperationType.CREATE : OperationType.UPDATE,
+      `workoutTemplates/${ref.id}`
+    );
+    if (isNew) {
+      const payload: Record<string, unknown> = {
+        trainerId: params.trainerId,
+        title: sanitizeText(params.title, BLUEPRINT_LIMITS.WORKOUT_TITLE_MAX),
+        muscleGroup: sanitizeText(params.muscleGroup, BLUEPRINT_LIMITS.MUSCLE_GROUP_MAX),
+        exercises: cleanExercises,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (params.description?.trim()) {
+        payload.description = sanitizeText(params.description, BLUEPRINT_LIMITS.WORKOUT_DESC_MAX);
+      }
+      if (params.targetLevel) {
+        payload.targetLevel = params.targetLevel;
+      }
+      if (cleanDuration !== undefined) {
+        payload.estimatedDurationMin = cleanDuration;
+      }
+      await setDoc(ref, payload);
+    } else {
+      const payload: Record<string, unknown> = {
+        title: sanitizeText(params.title, BLUEPRINT_LIMITS.WORKOUT_TITLE_MAX),
+        muscleGroup: sanitizeText(params.muscleGroup, BLUEPRINT_LIMITS.MUSCLE_GROUP_MAX),
+        exercises: cleanExercises,
+        updatedAt: serverTimestamp(),
+      };
+      if (params.description !== undefined) {
+        payload.description = sanitizeText(params.description, BLUEPRINT_LIMITS.WORKOUT_DESC_MAX);
+      }
+      if (params.targetLevel) {
+        payload.targetLevel = params.targetLevel;
+      }
+      if (cleanDuration !== undefined) {
+        payload.estimatedDurationMin = cleanDuration;
+      }
+      await updateDoc(ref, payload);
+    }
+    return ref.id;
+  } catch (err) {
+    handleFirestoreError(
+      err,
+      isNew ? OperationType.CREATE : OperationType.UPDATE,
+      `workoutTemplates/${ref.id}`
+    );
+  }
+}
+
+export async function deleteWorkoutTemplate(templateId: string): Promise<void> {
+  try {
+    assertQuotaAvailable(OperationType.DELETE, `workoutTemplates/${templateId}`);
+    await deleteDoc(doc(db, 'workoutTemplates', templateId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `workoutTemplates/${templateId}`);
   }
 }
 
@@ -603,8 +854,8 @@ export function subscribeWorkoutLogs(
 
 export async function createWorkoutLogEntry(params: {
   athleteId: string;
-  trainerId: string;
-  workoutId: string;
+  trainerId?: string;
+  workoutId?: string;
   workoutTitle: string;
   exerciseName: string;
   setsCompleted: number;
@@ -615,26 +866,39 @@ export async function createWorkoutLogEntry(params: {
   notes?: string;
 }): Promise<void> {
   const ref = doc(collection(db, 'workoutLogs'));
+  const cleanWorkoutId = params.workoutId?.trim() || 'standalone';
   const payload: Record<string, unknown> = {
     athleteId: params.athleteId,
-    trainerId: params.trainerId,
-    workoutId: params.workoutId,
-    workoutTitle: sanitizeText(params.workoutTitle, BLUEPRINT_LIMITS.WORKOUT_TITLE_MAX),
+    workoutId: cleanWorkoutId,
+    workoutTitle: sanitizeText(params.workoutTitle, BLUEPRINT_LIMITS.WORKOUT_TITLE_MAX) || 'Workout',
     exerciseName: sanitizeText(params.exerciseName, BLUEPRINT_LIMITS.EXERCISE_NAME_MAX),
-    setsCompleted: Math.max(0, Math.round(params.setsCompleted)),
-    repsCompleted: Math.max(0, Math.round(params.repsCompleted)),
-    loadKg: Math.max(0, Number(params.loadKg)),
-    volumeKg: Math.max(0, Number(params.volumeKg)),
+    setsCompleted: Math.min(30, Math.max(0, Math.round(params.setsCompleted))),
+    repsCompleted: Math.min(200, Math.max(0, Math.round(params.repsCompleted))),
+    loadKg: Math.min(1000, Math.max(0, Math.round(Number(params.loadKg) * 10) / 10)),
+    volumeKg: Math.min(100000, Math.max(0, Math.round(Number(params.volumeKg) * 10) / 10)),
     loggedDate: params.loggedDate,
     createdAt: serverTimestamp(),
   };
+  if (params.trainerId?.trim()) {
+    payload.trainerId = params.trainerId.trim();
+  }
   if (params.notes?.trim()) {
     payload.notes = sanitizeText(params.notes, 300);
   }
   try {
+    assertQuotaAvailable(OperationType.CREATE, `workoutLogs/${ref.id}`);
     await setDoc(ref, payload);
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, `workoutLogs/${ref.id}`);
+  }
+}
+
+export async function deleteWorkoutLogEntry(logId: string): Promise<void> {
+  try {
+    assertQuotaAvailable(OperationType.DELETE, `workoutLogs/${logId}`);
+    await deleteDoc(doc(db, 'workoutLogs', logId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `workoutLogs/${logId}`);
   }
 }
 
@@ -681,6 +945,7 @@ export async function createActivityEvent(params: {
     payload.athleteId = params.athleteId.trim();
   }
   try {
+    assertQuotaAvailable(OperationType.CREATE, `activities/${ref.id}`);
     await setDoc(ref, payload);
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, `activities/${ref.id}`);
@@ -730,21 +995,72 @@ export function subscribeConversations(
 
 export function subscribeConversationMessages(
   conversationId: string,
+  uid: string,
+  role: UserRole,
   onUpdate: (messages: ChatMessage[]) => void
 ): Unsubscribe {
-  const q = query(
-    collection(db, 'conversations', conversationId, 'messages'),
-    orderBy('createdAt', 'asc'),
-    limit(200)
-  );
-  return onSnapshot(
-    q,
+  if (role === 'admin') {
+    const qAdmin = query(
+      collection(db, 'conversations', conversationId, 'messages'),
+      limit(200)
+    );
+    return onSnapshot(
+      qAdmin,
+      (snap) => {
+        const items = snap.docs.map((d) => mapMessage(d.id, d.data()));
+        items.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+        onUpdate(items);
+      },
+      (error) =>
+        handleFirestoreError(error, OperationType.LIST, `conversations/${conversationId}/messages`)
+    );
+  }
+
+  let sent: ChatMessage[] = [];
+  let received: ChatMessage[] = [];
+
+  const emit = () => {
+    const merged = new Map<string, ChatMessage>();
+    for (const m of sent) merged.set(m.id, m);
+    for (const m of received) merged.set(m.id, m);
+    const sorted = Array.from(merged.values()).sort(
+      (a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id)
+    );
+    onUpdate(sorted);
+  };
+
+  const unsubSent = onSnapshot(
+    query(
+      collection(db, 'conversations', conversationId, 'messages'),
+      where('senderId', '==', uid),
+      limit(200)
+    ),
     (snap) => {
-      onUpdate(snap.docs.map((d) => mapMessage(d.id, d.data())));
+      sent = snap.docs.map((d) => mapMessage(d.id, d.data()));
+      emit();
     },
     (error) =>
       handleFirestoreError(error, OperationType.LIST, `conversations/${conversationId}/messages`)
   );
+
+  const unsubReceived = onSnapshot(
+    query(
+      collection(db, 'conversations', conversationId, 'messages'),
+      where('recipientId', '==', uid),
+      limit(200)
+    ),
+    (snap) => {
+      received = snap.docs.map((d) => mapMessage(d.id, d.data()));
+      emit();
+    },
+    (error) =>
+      handleFirestoreError(error, OperationType.LIST, `conversations/${conversationId}/messages`)
+  );
+
+  return () => {
+    unsubSent();
+    unsubReceived();
+  };
 }
 
 export async function ensureConversation(
@@ -753,56 +1069,338 @@ export async function ensureConversation(
 ): Promise<Conversation> {
   const convId = buildConversationId(me.uid, peer.uid);
   const convRef = doc(db, 'conversations', convId);
+
+  let existingSnap;
   try {
-    const snap = await getDoc(convRef);
-    if (snap.exists()) {
-      return mapConversation(snap.id, snap.data());
-    }
-    const isMeA = me.uid < peer.uid;
-    const payload = {
-      userAId: isMeA ? me.uid : peer.uid,
-      userBId: isMeA ? peer.uid : me.uid,
-      userAName: sanitizeText(isMeA ? me.displayName : peer.displayName, 80),
-      userBName: sanitizeText(isMeA ? peer.displayName : me.displayName, 80),
-      userARole: isMeA ? me.role : peer.role,
-      userBRole: isMeA ? peer.role : me.role,
-      unreadForA: 0,
-      unreadForB: 0,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    };
+    existingSnap = await getDoc(convRef);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, `conversations/${convId}`);
+  }
+
+  if (existingSnap.exists()) {
+    return mapConversation(existingSnap.id, existingSnap.data());
+  }
+
+  const isMeA = me.uid < peer.uid;
+  const myName =
+    sanitizeText(me.displayName || me.username || 'FormWerk Nutzer', 80) || 'FormWerk Nutzer';
+  const peerName = sanitizeText(peer.displayName || 'FormWerk Nutzer', 80) || 'FormWerk Nutzer';
+  const payload = {
+    userAId: isMeA ? me.uid : peer.uid,
+    userBId: isMeA ? peer.uid : me.uid,
+    userAName: isMeA ? myName : peerName,
+    userBName: isMeA ? peerName : myName,
+    userARole: isMeA ? me.role : peer.role,
+    userBRole: isMeA ? peer.role : me.role,
+    unreadForA: 0,
+    unreadForB: 0,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    assertQuotaAvailable(OperationType.CREATE, `conversations/${convId}`);
     await setDoc(convRef, payload);
     const createdSnap = await getDoc(convRef);
     return mapConversation(convId, createdSnap.data() ?? payload);
   } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, `conversations/${convId}`);
+    handleFirestoreError(err, OperationType.CREATE, `conversations/${convId}`);
+  }
+}
+
+const MAX_FIRESTORE_MEDIA_CHUNKS = 100;
+const IMAGE_COMPRESSION_THRESHOLD_BYTES = 350 * 1024;
+const IMAGE_MAX_DIMENSION_PX = 1600;
+const chatAttachmentUrlCache = new Map<string, Promise<string>>();
+
+async function optimizeImageFileForQuota(
+  file: File,
+  safeFileName: string,
+  mimeType: string
+): Promise<{ file: File; safeFileName: string; mimeType: string; sizeBytes: number }> {
+  if (
+    file.size <= IMAGE_COMPRESSION_THRESHOLD_BYTES ||
+    typeof document === 'undefined' ||
+    typeof createImageBitmap !== 'function'
+  ) {
+    return { file, safeFileName, mimeType, sizeBytes: file.size };
+  }
+
+  let bitmap: ImageBitmap | null = null;
+  try {
+    bitmap = await createImageBitmap(file);
+    const scale = Math.min(1, IMAGE_MAX_DIMENSION_PX / Math.max(bitmap.width, bitmap.height));
+    const targetW = Math.max(1, Math.round(bitmap.width * scale));
+    const targetH = Math.max(1, Math.round(bitmap.height * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      return { file, safeFileName, mimeType, sizeBytes: file.size };
+    }
+    ctx.drawImage(bitmap, 0, 0, targetW, targetH);
+
+    const outputMime = mimeType === 'image/png' ? 'image/webp' : mimeType;
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, outputMime, 0.82)
+    );
+    if (!blob || blob.size <= 0 || blob.size >= file.size) {
+      return { file, safeFileName, mimeType, sizeBytes: file.size };
+    }
+
+    const nextExt = outputMime === 'image/webp' ? '.webp' : '.jpg';
+    const dotIdx = safeFileName.lastIndexOf('.');
+    const baseName = dotIdx > 0 ? safeFileName.slice(0, dotIdx) : safeFileName;
+    const optimizedName = `${baseName}${nextExt}`.slice(0, 140);
+    const optimizedFile = new File([blob], optimizedName, { type: outputMime });
+    return {
+      file: optimizedFile,
+      safeFileName: optimizedName,
+      mimeType: outputMime,
+      sizeBytes: optimizedFile.size,
+    };
+  } catch {
+    return { file, safeFileName, mimeType, sizeBytes: file.size };
+  } finally {
+    bitmap?.close();
+  }
+}
+
+export async function uploadChatAttachment(params: {
+  conversationId: string;
+  senderId: string;
+  recipientId: string;
+  file: File;
+  expectedKind?: ChatAttachmentKind;
+  onProgress?: (pct: number) => void;
+}): Promise<ChatAttachment> {
+  const validation = validateChatMediaFile(params.file, params.expectedKind);
+  if (!validation.ok) {
+    throw new Error(`Invalid chat attachment (${validation.errorCode}).`);
+  }
+
+  const currentUser = auth.currentUser;
+  const idToken = currentUser ? await currentUser.getIdToken() : '';
+  if (!idToken) {
+    throw new Error('Authentication required to upload chat attachments.');
+  }
+
+  let effectiveFile = params.file;
+  let effectiveName = validation.safeFileName;
+  let effectiveMime = validation.mimeType;
+
+  if (validation.kind === 'image') {
+    const optimized = await optimizeImageFileForQuota(
+      params.file,
+      validation.safeFileName,
+      validation.mimeType
+    );
+    effectiveFile = optimized.file;
+    effectiveName = optimized.safeFileName;
+    effectiveMime = optimized.mimeType;
+  }
+
+  const payloadBuffer = await effectiveFile.arrayBuffer();
+
+  return await new Promise<ChatAttachment>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `/api/chat-media/${encodeURIComponent(params.conversationId)}`, true);
+    xhr.setRequestHeader('Authorization', `Bearer ${idToken}`);
+    xhr.setRequestHeader('Content-Type', effectiveMime);
+    xhr.setRequestHeader('X-File-Name', encodeURIComponent(effectiveName));
+    xhr.setRequestHeader('X-Attachment-Kind', validation.kind);
+
+    xhr.upload.onprogress = (evt) => {
+      if (evt.lengthComputable && evt.total > 0 && params.onProgress) {
+        const pct = Math.min(99, Math.max(5, Math.round((evt.loaded / evt.total) * 99)));
+        params.onProgress(pct);
+      }
+    };
+
+    xhr.onload = () => {
+      let parsed: { attachment?: ChatAttachment; code?: string; error?: string } | null = null;
+      try {
+        parsed = JSON.parse(xhr.responseText || '{}') as {
+          attachment?: ChatAttachment;
+          code?: string;
+          error?: string;
+        };
+      } catch {
+        parsed = null;
+      }
+
+      if (xhr.status >= 200 && xhr.status < 300 && parsed?.attachment) {
+        params.onProgress?.(100);
+        resolve(parsed.attachment);
+        return;
+      }
+
+      if (xhr.status === 413 || parsed?.code === 'TOO_LARGE') {
+        reject(new Error('Invalid chat attachment (too_large).'));
+        return;
+      }
+      if (parsed?.code === 'INVALID_TYPE' || parsed?.code === 'UNSAFE_FILE_NAME') {
+        reject(new Error('Invalid chat attachment (invalid_type).'));
+        return;
+      }
+
+      reject(new Error(parsed?.error || `Chat attachment upload failed (${xhr.status}).`));
+    };
+
+    xhr.onerror = () => {
+      reject(new Error('Failed to upload chat attachment.'));
+    };
+
+    xhr.onabort = () => {
+      reject(new Error('Chat attachment upload was canceled.'));
+    };
+
+    xhr.send(payloadBuffer);
+  });
+}
+
+export async function loadChatAttachmentUrl(
+  conversationId: string,
+  attachment: ChatAttachment
+): Promise<string> {
+  if (attachment.url && isDirectAttachmentUrl(attachment.url)) {
+    return attachment.url;
+  }
+
+  if (attachment.url && isValidChatMediaApiUrl(attachment.url)) {
+    const mediaUrl = attachment.url;
+    const cacheKey = `${conversationId}:${mediaUrl}`;
+    const cached = chatAttachmentUrlCache.get(cacheKey);
+    if (cached) {
+      return cached;
+    }
+
+    const loaderPromise = (async () => {
+      const idToken = auth.currentUser ? await auth.currentUser.getIdToken() : '';
+      if (!idToken) {
+        throw new Error('Authentication required to load attachment.');
+      }
+      const res = await fetch(mediaUrl, {
+        headers: {
+          Authorization: `Bearer ${idToken}`,
+        },
+      });
+      if (!res.ok) {
+        throw new Error(`Failed to load attachment (${res.status}).`);
+      }
+      const blob = await res.blob();
+      return URL.createObjectURL(blob);
+    })();
+
+    chatAttachmentUrlCache.set(cacheKey, loaderPromise);
+    try {
+      return await loaderPromise;
+    } catch (err) {
+      chatAttachmentUrlCache.delete(cacheKey);
+      throw err;
+    }
+  }
+
+  const mediaId = attachment.mediaId;
+  const chunkCount = attachment.chunkCount ?? 0;
+  if (!mediaId || !Number.isInteger(chunkCount) || chunkCount < 1 || chunkCount > MAX_FIRESTORE_MEDIA_CHUNKS) {
+    throw new Error('Missing attachment source.');
+  }
+
+  const cacheKey = `${conversationId}:${mediaId}`;
+  const cached = chatAttachmentUrlCache.get(cacheKey);
+  if (cached) {
+    return cached;
+  }
+
+  const loaderPromise = (async () => {
+    const base64Parts: string[] = new Array(chunkCount);
+    const batchSize = 6;
+    for (let start = 0; start < chunkCount; start += batchSize) {
+      const end = Math.min(chunkCount, start + batchSize);
+      const reads: Promise<void>[] = [];
+      for (let idx = start; idx < end; idx += 1) {
+        const chunkId = `${mediaId}_${idx}`;
+        reads.push(
+          getDoc(doc(db, 'conversations', conversationId, 'mediaChunks', chunkId)).then((snap) => {
+            if (!snap.exists()) {
+              throw new Error(`Missing media chunk ${chunkId}`);
+            }
+            const chunkData = snap.data()?.data;
+            if (typeof chunkData !== 'string' || !chunkData) {
+              throw new Error(`Invalid media chunk ${chunkId}`);
+            }
+            base64Parts[idx] = chunkData;
+          })
+        );
+      }
+      await Promise.all(reads);
+    }
+
+    const bytes = reassembleBase64Chunks(base64Parts);
+    const blob = new Blob([bytes as BlobPart], { type: attachment.mimeType });
+    return URL.createObjectURL(blob);
+  })();
+
+  chatAttachmentUrlCache.set(cacheKey, loaderPromise);
+  try {
+    return await loaderPromise;
+  } catch (err) {
+    chatAttachmentUrlCache.delete(cacheKey);
+    throw err;
   }
 }
 
 export async function sendConversationMessage(
   conversation: Conversation,
   sender: UserProfile,
-  text: string
+  text: string,
+  attachment?: ChatAttachment
 ): Promise<void> {
   const cleanText = sanitizeText(text, BLUEPRINT_LIMITS.MESSAGE_MAX);
-  if (!cleanText) return;
+  if (!cleanText && !attachment) return;
 
   const isSenderA = conversation.userAId === sender.uid;
   const recipientId = isSenderA ? conversation.userBId : conversation.userAId;
   const msgRef = doc(collection(db, 'conversations', conversation.id, 'messages'));
+  const senderName =
+    sanitizeText(sender.displayName || sender.username || 'FormWerk Nutzer', 80) ||
+    'FormWerk Nutzer';
+
+  const lastMessagePreview = cleanText
+    ? cleanText.slice(0, 400)
+    : attachment
+      ? formatAttachmentPreviewLabel(attachment.kind, attachment.fileName, sender.language)
+      : '';
+
+  const payload: Record<string, unknown> = {
+    conversationId: conversation.id,
+    senderId: sender.uid,
+    recipientId,
+    senderName,
+    text: cleanText,
+    createdAt: serverTimestamp(),
+  };
+  if (attachment) {
+    payload.attachment = {
+      kind: attachment.kind,
+      fileName: attachment.fileName.slice(0, 140),
+      mimeType: attachment.mimeType,
+      sizeBytes: Math.round(attachment.sizeBytes),
+      ...(attachment.mediaId ? { mediaId: attachment.mediaId } : {}),
+      ...(attachment.chunkCount ? { chunkCount: attachment.chunkCount } : {}),
+      ...(attachment.url ? { url: attachment.url } : {}),
+      ...(attachment.storagePath ? { storagePath: attachment.storagePath } : {}),
+    };
+  }
 
   try {
-    await setDoc(msgRef, {
-      conversationId: conversation.id,
-      senderId: sender.uid,
-      recipientId,
-      senderName: sanitizeText(sender.displayName, 80),
-      text: cleanText,
-      createdAt: serverTimestamp(),
-    });
+    assertQuotaAvailable(OperationType.CREATE, `conversations/${conversation.id}/messages/${msgRef.id}`);
+    await setDoc(msgRef, payload);
 
     await updateDoc(doc(db, 'conversations', conversation.id), {
-      lastMessage: cleanText.slice(0, 400),
+      lastMessage: lastMessagePreview,
       lastSenderId: sender.uid,
       unreadForA: isSenderA ? conversation.unreadForA : conversation.unreadForA + 1,
       unreadForB: isSenderA ? conversation.unreadForB + 1 : conversation.unreadForB,
@@ -817,10 +1415,72 @@ export async function sendConversationMessage(
   }
 }
 
+export async function deleteConversationMessage(params: {
+  conversation: Conversation;
+  message: ChatMessage;
+  currentUid: string;
+  mode: 'everyone' | 'me';
+  language: AppLanguage;
+  isLatestMessage: boolean;
+}): Promise<void> {
+  const { conversation, message, currentUid, mode, language, isLatestMessage } = params;
+  const msgRef = doc(db, 'conversations', conversation.id, 'messages', message.id);
+
+  try {
+    assertQuotaAvailable(
+      OperationType.UPDATE,
+      `conversations/${conversation.id}/messages/${message.id}`
+    );
+    if (mode === 'everyone') {
+      if (message.senderId !== currentUid || message.deletedForEveryone) {
+        throw new Error('Cannot delete this message for everyone.');
+      }
+      await updateDoc(msgRef, {
+        text: '',
+        attachment: deleteField(),
+        deletedForEveryone: true,
+        deletedAt: serverTimestamp(),
+      });
+      if (message.attachment?.url && isValidChatMediaApiUrl(message.attachment.url)) {
+        const targetUrl = message.attachment.url;
+        void auth.currentUser
+          ?.getIdToken()
+          .then((token) =>
+            token
+              ? fetch(targetUrl, {
+                  method: 'DELETE',
+                  headers: { Authorization: `Bearer ${token}` },
+                })
+              : undefined
+          )
+          .catch(() => {});
+      }
+      if (isLatestMessage) {
+        await updateDoc(doc(db, 'conversations', conversation.id), {
+          lastMessage: formatDeletedMessagePreview(language),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      return;
+    }
+
+    await updateDoc(msgRef, {
+      deletedForUsers: arrayUnion(currentUid),
+    });
+  } catch (err) {
+    handleFirestoreError(
+      err,
+      OperationType.UPDATE,
+      `conversations/${conversation.id}/messages/${message.id}`
+    );
+  }
+}
+
 export async function markConversationAsRead(
   conversation: Conversation,
   currentUid: string
 ): Promise<void> {
+  if (isQuotaExceededActive()) return;
   const isA = conversation.userAId === currentUid;
   if ((isA && conversation.unreadForA === 0) || (!isA && conversation.unreadForB === 0)) {
     return;
@@ -832,6 +1492,9 @@ export async function markConversationAsRead(
       updatedAt: serverTimestamp(),
     });
   } catch (err) {
+    if (markQuotaExceededIfApplicable(err)) {
+      return;
+    }
     handleFirestoreError(err, OperationType.UPDATE, `conversations/${conversation.id}`);
   }
 }
@@ -870,6 +1533,7 @@ export async function adminUpdateAccount(
   }
 
   try {
+    assertQuotaAvailable(OperationType.UPDATE, `users/${targetUid}`);
     await updateDoc(doc(db, 'users', targetUid), payload);
     await updateDoc(doc(db, 'userDirectory', targetUid), dirPayload);
   } catch (err) {
@@ -879,6 +1543,7 @@ export async function adminUpdateAccount(
 
 export async function adminDeleteAccount(targetUid: string): Promise<void> {
   try {
+    assertQuotaAvailable(OperationType.DELETE, `users/${targetUid}`);
     await deleteDoc(doc(db, 'users', targetUid));
     await deleteDoc(doc(db, 'userDirectory', targetUid));
   } catch (err) {
@@ -936,6 +1601,7 @@ export async function createNotificationRecord(params: {
     payload.referenceId = sanitizeText(params.referenceId, 128);
   }
   try {
+    assertQuotaAvailable(OperationType.CREATE, `notifications/${ref.id}`);
     await setDoc(ref, payload);
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, `notifications/${ref.id}`);
@@ -943,19 +1609,24 @@ export async function createNotificationRecord(params: {
 }
 
 export async function markNotificationAsRead(notificationId: string): Promise<void> {
+  if (isQuotaExceededActive()) return;
   try {
     await updateDoc(doc(db, 'notifications', notificationId), {
       read: true,
       updatedAt: serverTimestamp(),
     });
   } catch (err) {
+    if (markQuotaExceededIfApplicable(err)) return;
     handleFirestoreError(err, OperationType.UPDATE, `notifications/${notificationId}`);
   }
 }
 
 export async function markAllNotificationsAsRead(notifications: AppNotification[]): Promise<void> {
   const unread = notifications.filter((n) => !n.read);
-  await Promise.all(unread.map((n) => markNotificationAsRead(n.id)));
+  for (const n of unread) {
+    if (isQuotaExceededActive()) break;
+    await markNotificationAsRead(n.id);
+  }
 }
 
 export function subscribeCustomExercises(
@@ -1013,6 +1684,7 @@ export async function createCustomLibraryExercise(params: {
   };
 
   try {
+    assertQuotaAvailable(OperationType.CREATE, `exercises/${ref.id}`);
     await setDoc(ref, payload);
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, `exercises/${ref.id}`);
@@ -1021,9 +1693,477 @@ export async function createCustomLibraryExercise(params: {
 
 export async function deleteCustomLibraryExercise(exerciseId: string): Promise<void> {
   try {
+    assertQuotaAvailable(OperationType.DELETE, `exercises/${exerciseId}`);
     await deleteDoc(doc(db, 'exercises', exerciseId));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `exercises/${exerciseId}`);
   }
 }
+
+function mapNutritionLog(id: string, data: Record<string, unknown>): NutritionLog {
+  return {
+    id,
+    athleteId: String(data.athleteId ?? ''),
+    trainerId: typeof data.trainerId === 'string' ? data.trainerId : undefined,
+    loggedDate: String(data.loggedDate ?? ''),
+    mealType: (data.mealType as MealCategory) ?? 'lunch',
+    foodName: String(data.foodName ?? ''),
+    calories: Number(data.calories ?? 0),
+    proteinG: Number(data.proteinG ?? 0),
+    carbsG: Number(data.carbsG ?? 0),
+    fatG: Number(data.fatG ?? 0),
+    notes: typeof data.notes === 'string' ? data.notes : undefined,
+    createdAt: tsToIso(data.createdAt),
+    updatedAt: tsToIso(data.updatedAt),
+  };
+}
+
+function mapNutritionTarget(id: string, data: Record<string, unknown>): NutritionTarget {
+  return {
+    athleteId: String(data.athleteId ?? id),
+    trainerId: typeof data.trainerId === 'string' ? data.trainerId : undefined,
+    dailyCalories: Number(data.dailyCalories ?? 2150),
+    trainingDayBonusCalories: Number(data.trainingDayBonusCalories ?? 300),
+    proteinG: Number(data.proteinG ?? 155),
+    carbsG: Number(data.carbsG ?? 235),
+    fatG: Number(data.fatG ?? 65),
+    waterTargetMl:
+      typeof data.waterTargetMl === 'number' ? Number(data.waterTargetMl) : undefined,
+    updatedBy: String(data.updatedBy ?? id),
+    createdAt: tsToIso(data.createdAt),
+    updatedAt: tsToIso(data.updatedAt),
+  };
+}
+
+export function subscribeNutritionLogs(
+  uid: string,
+  role: UserRole,
+  onUpdate: (logs: NutritionLog[]) => void
+): Unsubscribe {
+  const q =
+    role === 'admin'
+      ? query(collection(db, 'nutritionLogs'), limit(300))
+      : query(
+          collection(db, 'nutritionLogs'),
+          where(role === 'trainer' ? 'trainerId' : 'athleteId', '==', uid),
+          limit(300)
+        );
+
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items = snap.docs.map((d) => mapNutritionLog(d.id, d.data()));
+      items.sort((a, b) => {
+        const dateDiff = b.loggedDate.localeCompare(a.loggedDate);
+        return dateDiff !== 0 ? dateDiff : b.createdAt.localeCompare(a.createdAt);
+      });
+      onUpdate(items);
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, 'nutritionLogs')
+  );
+}
+
+export async function createNutritionLogEntry(params: {
+  athleteId: string;
+  trainerId?: string;
+  loggedDate: string;
+  mealType: MealCategory;
+  foodName: string;
+  calories: number;
+  proteinG: number;
+  carbsG: number;
+  fatG: number;
+  notes?: string;
+}): Promise<void> {
+  const ref = doc(collection(db, 'nutritionLogs'));
+  const payload: Record<string, unknown> = {
+    athleteId: params.athleteId,
+    loggedDate: params.loggedDate,
+    mealType: params.mealType,
+    foodName: sanitizeText(params.foodName, NUTRITION_LIMITS.FOOD_NAME_MAX),
+    calories: Math.min(NUTRITION_LIMITS.MAX_CALORIES, Math.max(0, Math.round(params.calories))),
+    proteinG: Math.min(NUTRITION_LIMITS.MAX_PROTEIN_G, Math.max(0, Math.round(params.proteinG * 10) / 10)),
+    carbsG: Math.min(NUTRITION_LIMITS.MAX_CARBS_G, Math.max(0, Math.round(params.carbsG * 10) / 10)),
+    fatG: Math.min(NUTRITION_LIMITS.MAX_FAT_G, Math.max(0, Math.round(params.fatG * 10) / 10)),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (params.trainerId?.trim()) {
+    payload.trainerId = params.trainerId.trim();
+  }
+  if (params.notes?.trim()) {
+    payload.notes = sanitizeText(params.notes, NUTRITION_LIMITS.NOTES_MAX);
+  }
+  try {
+    assertQuotaAvailable(OperationType.CREATE, `nutritionLogs/${ref.id}`);
+    await setDoc(ref, payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `nutritionLogs/${ref.id}`);
+  }
+}
+
+export async function deleteNutritionLogEntry(logId: string): Promise<void> {
+  try {
+    assertQuotaAvailable(OperationType.DELETE, `nutritionLogs/${logId}`);
+    await deleteDoc(doc(db, 'nutritionLogs', logId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `nutritionLogs/${logId}`);
+  }
+}
+
+export function subscribeNutritionTargets(
+  uid: string,
+  role: UserRole,
+  onUpdate: (targets: NutritionTarget[]) => void
+): Unsubscribe {
+  const q =
+    role === 'admin'
+      ? query(collection(db, 'nutritionTargets'), limit(150))
+      : query(
+          collection(db, 'nutritionTargets'),
+          where(role === 'trainer' ? 'trainerId' : 'athleteId', '==', uid),
+          limit(150)
+        );
+
+  return onSnapshot(
+    q,
+    (snap) => {
+      onUpdate(snap.docs.map((d) => mapNutritionTarget(d.id, d.data())));
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, 'nutritionTargets')
+  );
+}
+
+export async function upsertNutritionTarget(params: {
+  athleteId: string;
+  trainerId?: string;
+  dailyCalories: number;
+  trainingDayBonusCalories: number;
+  proteinG: number;
+  carbsG: number;
+  fatG: number;
+  waterTargetMl?: number;
+  updatedBy: string;
+}): Promise<void> {
+  const targetRef = doc(db, 'nutritionTargets', params.athleteId);
+  const path = `nutritionTargets/${params.athleteId}`;
+  const cleanCalories = Math.min(
+    NUTRITION_LIMITS.TARGET_CALORIES_MAX,
+    Math.max(NUTRITION_LIMITS.TARGET_CALORIES_MIN, Math.round(params.dailyCalories))
+  );
+  const cleanBonus = Math.min(
+    NUTRITION_LIMITS.TRAINING_BONUS_MAX,
+    Math.max(0, Math.round(params.trainingDayBonusCalories))
+  );
+  const cleanProtein = Math.min(NUTRITION_LIMITS.MAX_PROTEIN_G, Math.max(0, Math.round(params.proteinG)));
+  const cleanCarbs = Math.min(NUTRITION_LIMITS.MAX_CARBS_G, Math.max(0, Math.round(params.carbsG)));
+  const cleanFat = Math.min(NUTRITION_LIMITS.MAX_FAT_G, Math.max(0, Math.round(params.fatG)));
+  const cleanWaterTargetMl =
+    params.waterTargetMl !== undefined && Number.isFinite(params.waterTargetMl)
+      ? Math.min(WATER_LIMITS.TARGET_MAX_ML, Math.max(WATER_LIMITS.TARGET_MIN_ML, Math.round(params.waterTargetMl)))
+      : undefined;
+
+  try {
+    assertQuotaAvailable(OperationType.WRITE, path);
+    const snap = await getDoc(targetRef);
+    if (!snap.exists()) {
+      const payload: Record<string, unknown> = {
+        athleteId: params.athleteId,
+        dailyCalories: cleanCalories,
+        trainingDayBonusCalories: cleanBonus,
+        proteinG: cleanProtein,
+        carbsG: cleanCarbs,
+        fatG: cleanFat,
+        updatedBy: params.updatedBy,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (cleanWaterTargetMl !== undefined) {
+        payload.waterTargetMl = cleanWaterTargetMl;
+      }
+      if (params.trainerId?.trim()) {
+        payload.trainerId = params.trainerId.trim();
+      }
+      await setDoc(targetRef, payload);
+    } else {
+      const updatePayload: Record<string, unknown> = {
+        dailyCalories: cleanCalories,
+        trainingDayBonusCalories: cleanBonus,
+        proteinG: cleanProtein,
+        carbsG: cleanCarbs,
+        fatG: cleanFat,
+        updatedBy: params.updatedBy,
+        updatedAt: serverTimestamp(),
+      };
+      if (cleanWaterTargetMl !== undefined) {
+        updatePayload.waterTargetMl = cleanWaterTargetMl;
+      }
+      if (params.trainerId?.trim() && !snap.data()?.trainerId) {
+        updatePayload.trainerId = params.trainerId.trim();
+      }
+      await updateDoc(targetRef, updatePayload);
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+function mapWaterLog(id: string, data: Record<string, unknown>): WaterIntakeLog {
+  return {
+    id,
+    athleteId: String(data.athleteId ?? ''),
+    trainerId: typeof data.trainerId === 'string' ? data.trainerId : undefined,
+    loggedDate: String(data.loggedDate ?? ''),
+    amountMl: Number(data.amountMl ?? 0),
+    note: typeof data.note === 'string' ? data.note : undefined,
+    createdAt: tsToIso(data.createdAt),
+    updatedAt: tsToIso(data.updatedAt),
+  };
+}
+
+export function subscribeWaterLogs(
+  uid: string,
+  role: UserRole,
+  onUpdate: (logs: WaterIntakeLog[]) => void
+): Unsubscribe {
+  const q =
+    role === 'admin'
+      ? query(collection(db, 'waterLogs'), limit(350))
+      : query(
+          collection(db, 'waterLogs'),
+          where(role === 'trainer' ? 'trainerId' : 'athleteId', '==', uid),
+          limit(350)
+        );
+
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items = snap.docs.map((d) => mapWaterLog(d.id, d.data()));
+      items.sort((a, b) => {
+        const dateDiff = b.loggedDate.localeCompare(a.loggedDate);
+        return dateDiff !== 0 ? dateDiff : b.createdAt.localeCompare(a.createdAt);
+      });
+      onUpdate(items);
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, 'waterLogs')
+  );
+}
+
+export async function createWaterLogEntry(params: {
+  athleteId: string;
+  trainerId?: string;
+  loggedDate: string;
+  amountMl: number;
+  note?: string;
+}): Promise<void> {
+  const ref = doc(collection(db, 'waterLogs'));
+  const payload: Record<string, unknown> = {
+    athleteId: params.athleteId,
+    loggedDate: params.loggedDate,
+    amountMl: Math.min(
+      WATER_LIMITS.MAX_ENTRY_ML,
+      Math.max(WATER_LIMITS.MIN_ENTRY_ML, Math.round(params.amountMl))
+    ),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (params.trainerId?.trim()) {
+    payload.trainerId = params.trainerId.trim();
+  }
+  if (params.note?.trim()) {
+    payload.note = sanitizeText(params.note, WATER_LIMITS.NOTE_MAX);
+  }
+  try {
+    assertQuotaAvailable(OperationType.CREATE, `waterLogs/${ref.id}`);
+    await setDoc(ref, payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `waterLogs/${ref.id}`);
+  }
+}
+
+export async function deleteWaterLogEntry(logId: string): Promise<void> {
+  try {
+    assertQuotaAvailable(OperationType.DELETE, `waterLogs/${logId}`);
+    await deleteDoc(doc(db, 'waterLogs', logId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `waterLogs/${logId}`);
+  }
+}
+
+function mapBodyMetricLog(id: string, data: Record<string, unknown>): BodyMetricLog {
+  return {
+    id,
+    athleteId: String(data.athleteId ?? ''),
+    trainerId: typeof data.trainerId === 'string' ? data.trainerId : undefined,
+    loggedDate: String(data.loggedDate ?? ''),
+    weightKg: Number(data.weightKg ?? 0),
+    bodyFatPct: Number(data.bodyFatPct ?? 0),
+    note: typeof data.note === 'string' ? data.note : undefined,
+    createdAt: tsToIso(data.createdAt),
+    updatedAt: tsToIso(data.updatedAt),
+  };
+}
+
+export function subscribeBodyMetrics(
+  uid: string,
+  role: UserRole,
+  onUpdate: (logs: BodyMetricLog[]) => void
+): Unsubscribe {
+  const q =
+    role === 'admin'
+      ? query(collection(db, 'bodyMetrics'), limit(350))
+      : query(
+          collection(db, 'bodyMetrics'),
+          where(role === 'trainer' ? 'trainerId' : 'athleteId', '==', uid),
+          limit(350)
+        );
+
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items = snap.docs.map((d) => mapBodyMetricLog(d.id, d.data()));
+      items.sort((a, b) => {
+        const dateDiff = b.loggedDate.localeCompare(a.loggedDate);
+        return dateDiff !== 0 ? dateDiff : b.createdAt.localeCompare(a.createdAt);
+      });
+      onUpdate(items);
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, 'bodyMetrics')
+  );
+}
+
+export async function createBodyMetricEntry(params: {
+  athleteId: string;
+  trainerId?: string;
+  loggedDate: string;
+  weightKg: number;
+  bodyFatPct: number;
+  note?: string;
+}): Promise<void> {
+  const ref = doc(collection(db, 'bodyMetrics'));
+  const cleanWeight = Math.min(
+    BODY_METRIC_LIMITS.MAX_WEIGHT_KG,
+    Math.max(BODY_METRIC_LIMITS.MIN_WEIGHT_KG, Math.round(params.weightKg * 10) / 10)
+  );
+  const cleanBodyFat = Math.min(
+    BODY_METRIC_LIMITS.MAX_BODY_FAT_PCT,
+    Math.max(BODY_METRIC_LIMITS.MIN_BODY_FAT_PCT, Math.round(params.bodyFatPct * 10) / 10)
+  );
+  const payload: Record<string, unknown> = {
+    athleteId: params.athleteId,
+    loggedDate: params.loggedDate,
+    weightKg: cleanWeight,
+    bodyFatPct: cleanBodyFat,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (params.trainerId?.trim()) {
+    payload.trainerId = params.trainerId.trim();
+  }
+  if (params.note?.trim()) {
+    payload.note = sanitizeText(params.note, BODY_METRIC_LIMITS.NOTE_MAX);
+  }
+  try {
+    assertQuotaAvailable(OperationType.CREATE, `bodyMetrics/${ref.id}`);
+    await setDoc(ref, payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `bodyMetrics/${ref.id}`);
+  }
+}
+
+export async function deleteBodyMetricEntry(logId: string): Promise<void> {
+  try {
+    assertQuotaAvailable(OperationType.DELETE, `bodyMetrics/${logId}`);
+    await deleteDoc(doc(db, 'bodyMetrics', logId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `bodyMetrics/${logId}`);
+  }
+}
+
+export function subscribeTrainingSessions(
+  uid: string,
+  role: UserRole,
+  onUpdate: (sessions: TrainingSession[]) => void
+): Unsubscribe {
+  const q =
+    role === 'admin'
+      ? query(collection(db, 'trainingSessions'), limit(200))
+      : query(collection(db, 'trainingSessions'), where('userId', '==', uid), limit(200));
+
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items = snap.docs.map((d) => mapTrainingSession(d.id, d.data()));
+      items.sort((a, b) => {
+        const dateDiff = b.sessionDate.localeCompare(a.sessionDate);
+        return dateDiff !== 0 ? dateDiff : b.createdAt.localeCompare(a.createdAt);
+      });
+      onUpdate(items);
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, 'trainingSessions')
+  );
+}
+
+export async function createTrainingSessionEntry(params: {
+  userId: string;
+  userName?: string;
+  title: string;
+  muscleGroup: string;
+  sessionDate: string;
+  notes?: string;
+  exercises: WorkoutExercise[];
+}): Promise<string> {
+  const ref = doc(collection(db, 'trainingSessions'));
+  const cleanExercises = params.exercises
+    .slice(0, BLUEPRINT_LIMITS.MAX_EXERCISES)
+    .map((ex, i) =>
+      normalizeExerciseInput(
+        {
+          ...ex,
+          completed: true,
+          actualLoadKg: ex.actualLoadKg ?? ex.loadKg,
+          actualReps: ex.actualReps ?? (parseInt(ex.reps, 10) || 10),
+        },
+        i
+      )
+    );
+  const totalVolumeKg = Math.min(500000, Math.max(0, computeTrainingSessionVolume(cleanExercises)));
+
+  const payload: Record<string, unknown> = {
+    userId: params.userId,
+    title: sanitizeText(params.title, BLUEPRINT_LIMITS.WORKOUT_TITLE_MAX),
+    muscleGroup: sanitizeText(params.muscleGroup, BLUEPRINT_LIMITS.MUSCLE_GROUP_MAX),
+    sessionDate: params.sessionDate,
+    exercises: cleanExercises,
+    totalVolumeKg,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  if (params.userName?.trim()) {
+    payload.userName = sanitizeText(params.userName, BLUEPRINT_LIMITS.DISPLAY_NAME_MAX);
+  }
+  if (params.notes?.trim()) {
+    payload.notes = sanitizeText(params.notes, BLUEPRINT_LIMITS.WORKOUT_DESC_MAX);
+  }
+
+  try {
+    assertQuotaAvailable(OperationType.CREATE, `trainingSessions/${ref.id}`);
+    await setDoc(ref, payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `trainingSessions/${ref.id}`);
+  }
+  return ref.id;
+}
+
+export async function deleteTrainingSessionEntry(sessionId: string): Promise<void> {
+  try {
+    assertQuotaAvailable(OperationType.DELETE, `trainingSessions/${sessionId}`);
+    await deleteDoc(doc(db, 'trainingSessions', sessionId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `trainingSessions/${sessionId}`);
+  }
+}
+
+
 

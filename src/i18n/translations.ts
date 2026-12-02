@@ -6,7 +6,9 @@ export interface TranslationBundle {
   nav: {
     overview: string;
     workouts: string;
+    templates: string;
     library: string;
+    nutrition: string;
     calendar: string;
     clients: string;
     messages: string;
@@ -71,6 +73,15 @@ export interface TranslationBundle {
     language: string;
     previewBanner: string;
     exitPreview: string;
+    theme: {
+      label: string;
+      light: string;
+      dark: string;
+      switchToDark: string;
+      switchToLight: string;
+      appearanceTitle: string;
+      appearanceDesc: string;
+    };
   };
   trainer: {
     welcome: string;
@@ -98,6 +109,72 @@ export interface TranslationBundle {
     loadKg: string;
     restSec: string;
     notes: string;
+    saveTraining: string;
+    trainingSession: {
+      sectionTitle: string;
+      newSessionBtn: string;
+      hideBuilderBtn: string;
+      savedToast: string;
+      emptyState: string;
+      hint: string;
+      totalVolumeLabel: string;
+      exercisesCountLabel: string;
+    };
+    templates: {
+      assignedTab: string;
+      templatesTab: string;
+      subtitle: string;
+      createTemplate: string;
+      editTemplate: string;
+      saveAsTemplate: string;
+      savedAsTemplateToast: string;
+      loadFromTemplate: string;
+      hideTemplatePicker: string;
+      quickAssign: string;
+      assignTitle: string;
+      assignSubmit: string;
+      assignSuccess: string;
+      customizeInBuilder: string;
+      searchPlaceholder: string;
+      allLevels: string;
+      durationMin: string;
+      levelLabel: string;
+      emptyTitle: string;
+      emptyDesc: string;
+      exercisesCount: string;
+      setsTotal: string;
+      useTemplate: string;
+      backToWorkouts: string;
+      openTemplatesView: string;
+      totalTemplatesLabel: string;
+      totalExercisesLabel: string;
+      avgDurationLabel: string;
+      assignedWorkoutsLabel: string;
+      clearSearch: string;
+      resetFilters: string;
+      noSearchMatchesTitle: string;
+      noSearchMatchesDesc: string;
+      matchingCountLabel: string;
+    };
+    warmup: {
+      buttonLabel: string;
+      hideButtonLabel: string;
+      panelTitle: string;
+      panelSubtitle: string;
+      focusLabel: string;
+      addToStartBtn: string;
+      addedToast: string;
+      alreadyAddedToast: string;
+      badgeLabel: string;
+      focuses: {
+        upper_push: string;
+        upper_pull: string;
+        upper_body: string;
+        lower_body: string;
+        core: string;
+        full_body: string;
+      };
+    };
   };
   athlete: {
     welcome: string;
@@ -117,12 +194,96 @@ export interface TranslationBundle {
     historyTitle: string;
     progressTitle: string;
     messageTrainer: string;
+    progression: {
+      combinedTab: string;
+      volumeTab: string;
+      strengthTab: string;
+      allExercises: string;
+      range14: string;
+      range30: string;
+      rangeAll: string;
+      peakLoad: string;
+      est1Rm: string;
+      sessionsLogged: string;
+      volumeMetric: string;
+      loadMetric: string;
+      est1RmMetric: string;
+      emptyFiltered: string;
+      logWorkoutBtn: string;
+      hideLogFormBtn: string;
+      dateLabel: string;
+      sessionTitleLabel: string;
+      sessionTitlePlaceholder: string;
+      exerciseLabel: string;
+      exercisePlaceholder: string;
+      setsLabel: string;
+      repsLabel: string;
+      loadLabel: string;
+      notesLabel: string;
+      notesPlaceholder: string;
+      saveLogBtn: string;
+      estimatedVolumeLabel: string;
+      recentLogsTitle: string;
+      deleteLogAria: string;
+      emptyCtaHint: string;
+    };
+    timer: {
+      title: string;
+      restTab: string;
+      intervalTab: string;
+      start: string;
+      pause: string;
+      resume: string;
+      reset: string;
+      restCompleted: string;
+      intervalCompleted: string;
+      workPhase: string;
+      restPhase: string;
+      roundLabel: string;
+      workDuration: string;
+      restDuration: string;
+      rounds: string;
+      autoStartLabel: string;
+      soundLabel: string;
+      startRestPrefix: string;
+      activeExercise: string;
+      customRestHint: string;
+    };
+    bodyMetrics: {
+      title: string;
+      subtitle: string;
+      bothTab: string;
+      weightTab: string;
+      bodyFatTab: string;
+      range30: string;
+      range90: string;
+      rangeAll: string;
+      currentWeight: string;
+      currentBodyFat: string;
+      leanMass: string;
+      fatMass: string;
+      entriesLabel: string;
+      weightUnitLabel: string;
+      bodyFatUnitLabel: string;
+      logBtn: string;
+      hideFormBtn: string;
+      dateLabel: string;
+      weightLabel: string;
+      bodyFatLabel: string;
+      noteLabel: string;
+      notePlaceholder: string;
+      saveBtn: string;
+      recentEntriesTitle: string;
+      emptyState: string;
+      deleteEntryAria: string;
+    };
   };
   messages: {
     title: string;
     searchPlaceholder: string;
     searchButton: string;
     conversations: string;
+    contactsSection: string;
     noConversations: string;
     startChatHint: string;
     typeMessage: string;
@@ -130,6 +291,30 @@ export interface TranslationBundle {
     unread: string;
     userNotFound: string;
     startConversation: string;
+    noMessagesYet: string;
+    backToChats: string;
+    tapToOpenChat: string;
+    emptyCanvasTitle: string;
+    attachPhoto: string;
+    attachVideo: string;
+    attachPdf: string;
+    removeAttachment: string;
+    uploadingAttachment: string;
+    loadingAttachment: string;
+    retryAttachment: string;
+    openFile: string;
+    downloadPdf: string;
+    invalidFileType: string;
+    fileTooLarge: string;
+    emptyFileError: string;
+    unsafeFileNameError: string;
+    deleteMessage: string;
+    deleteConfirmTitle: string;
+    deleteConfirmHint: string;
+    deleteForEveryone: string;
+    deleteForMe: string;
+    deletedByMe: string;
+    deletedForEveryone: string;
   };
   admin: {
     title: string;
@@ -176,6 +361,99 @@ export interface TranslationBundle {
     settingsTitle: string;
     settingsDesc: string;
   };
+  nutrition: {
+    title: string;
+    subtitle: string;
+    dateLabel: string;
+    trainingDayBadge: string;
+    restDayBadge: string;
+    trainingDayHint: string;
+    restDayHint: string;
+    caloriesLabel: string;
+    proteinLabel: string;
+    carbsLabel: string;
+    fatLabel: string;
+    remainingLabel: string;
+    overLabel: string;
+    macroSplitTitle: string;
+    trendChartTitle: string;
+    actualCalories: string;
+    targetCaloriesLine: string;
+    addMealTitle: string;
+    quickTemplatesLabel: string;
+    mealTypeLabel: string;
+    foodNameLabel: string;
+    foodNamePlaceholder: string;
+    autoCalcKcal: string;
+    notesLabel: string;
+    notesPlaceholder: string;
+    addMealBtn: string;
+    mealsLogTitle: string;
+    emptyDay: string;
+    targetsTitle: string;
+    editTargetsBtn: string;
+    baseCaloriesLabel: string;
+    trainingBonusLabel: string;
+    saveTargetsBtn: string;
+    athleteSelectorLabel: string;
+    noAthleteSelected: string;
+    statusLabels: {
+      empty: string;
+      under_target: string;
+      on_track: string;
+      over_target: string;
+    };
+    mealTypes: {
+      breakfast: string;
+      lunch: string;
+      dinner: string;
+      snack: string;
+      pre_post_workout: string;
+    };
+    waterTargetLabel: string;
+    hydration: {
+      title: string;
+      subtitle: string;
+      dailyTargetLabel: string;
+      trainingBonusNote: string;
+      remainingLabel: string;
+      goalMetLabel: string;
+      customAmountLabel: string;
+      customNotePlaceholder: string;
+      addBtn: string;
+      todayEntriesTitle: string;
+      emptyDay: string;
+      weeklySummaryTitle: string;
+      weeklyAverageLabel: string;
+      weeklyTotalLabel: string;
+      goalDaysLabel: string;
+      daysUnit: string;
+    };
+  };
+  calendar: {
+    subtitle: string;
+    suggestFrequencyBtn: string;
+    analyzingBtn: string;
+    athleteSelectorLabel: string;
+    noAthleteAvailable: string;
+    resultTitle: string;
+    recommendedPerWeek: string;
+    perWeekShort: string;
+    recommendedDaysLabel: string;
+    confidenceLabel: string;
+    confidenceLevels: {
+      high: string;
+      medium: string;
+      low: string;
+    };
+    observedFreqLabel: string;
+    completionRateLabel: string;
+    loggedSessionsLabel: string;
+    volumeTrendLabel: string;
+    recoveryLabel: string;
+    focusLabel: string;
+    refreshBtn: string;
+  };
 }
 
 export const TRANSLATIONS: Record<AppLanguage, TranslationBundle> = {
@@ -185,7 +463,9 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationBundle> = {
     nav: {
       overview: 'Übersicht',
       workouts: 'Trainingspläne',
+      templates: 'Trainingsvorlagen',
       library: 'Übungsbibliothek',
+      nutrition: 'Ernährung',
       calendar: 'Kalender',
       clients: 'Athleten',
       messages: 'Nachrichten',
@@ -251,6 +531,15 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationBundle> = {
       language: 'Sprache',
       previewBanner: 'Interaktiver Vorschaumodus — Änderungen werden lokal simuliert.',
       exitPreview: 'Vorschau beenden',
+      theme: {
+        label: 'Darstellung',
+        light: 'Hell',
+        dark: 'Dunkel',
+        switchToDark: 'Zu Dunkelmodus wechseln',
+        switchToLight: 'Zu Hellmodus wechseln',
+        appearanceTitle: 'Erscheinungsbild',
+        appearanceDesc: 'Wählen Sie zwischen hellem und dunklem Design für die gesamte Plattform.',
+      },
     },
     trainer: {
       welcome: 'Trainer-Steuerung',
@@ -278,6 +567,72 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationBundle> = {
       loadKg: 'Last (kg)',
       restSec: 'Pause (Sek.)',
       notes: 'Techniknotiz',
+      saveTraining: 'Training speichern',
+      trainingSession: {
+        sectionTitle: 'Gespeicherte Trainingseinheiten',
+        newSessionBtn: 'Neue Trainingseinheit',
+        hideBuilderBtn: 'Editor schließen',
+        savedToast: 'Trainingseinheit für dein Konto gespeichert.',
+        emptyState: 'Noch keine eigenen Trainingseinheiten gespeichert.',
+        hint: 'Speichert die aktuelle Einheit direkt für dein Konto und aktualisiert deinen Trainingsverlauf.',
+        totalVolumeLabel: 'Gesamtvolumen',
+        exercisesCountLabel: 'Übungen',
+      },
+      templates: {
+        assignedTab: 'Zugewiesene Pläne',
+        templatesTab: 'Trainingsvorlagen',
+        subtitle: 'Wiederverwendbare Trainingsprogramme erstellen, pflegen und mit einem Klick an Athleten vergeben.',
+        createTemplate: 'Neue Vorlage erstellen',
+        editTemplate: 'Vorlage bearbeiten',
+        saveAsTemplate: 'Als Vorlage speichern',
+        savedAsTemplateToast: 'Plan als Trainingsvorlage gespeichert.',
+        loadFromTemplate: 'Aus Vorlage laden',
+        hideTemplatePicker: 'Vorlagen ausblenden',
+        quickAssign: 'Schnell zuweisen',
+        assignTitle: 'Vorlage an Athleten zuweisen',
+        assignSubmit: 'Trainingsplan jetzt zuweisen',
+        assignSuccess: 'Trainingsplan erfolgreich aus Vorlage zugewiesen.',
+        customizeInBuilder: 'Im Builder anpassen',
+        searchPlaceholder: 'Vorlage, Muskelgruppe, Übung oder Gerät (z. B. Kabelzug)…',
+        allLevels: 'Alle Niveaus',
+        durationMin: 'Dauer (Min.)',
+        levelLabel: 'Niveau',
+        emptyTitle: 'Noch keine Trainingsvorlagen',
+        emptyDesc: 'Speichern Sie bewährte Trainingsprogramme als Vorlage, um Athleten schneller zu planen.',
+        exercisesCount: 'Übungen',
+        setsTotal: 'Sätze',
+        useTemplate: 'Übernehmen',
+        backToWorkouts: 'Zu den Trainingsplänen',
+        openTemplatesView: 'Vorlagen verwalten',
+        totalTemplatesLabel: 'Gespeicherte Vorlagen',
+        totalExercisesLabel: 'Übungen gesamt',
+        avgDurationLabel: 'Ø Dauer',
+        assignedWorkoutsLabel: 'Zugewiesene Pläne',
+        clearSearch: 'Suche leeren',
+        resetFilters: 'Filter zurücksetzen',
+        noSearchMatchesTitle: 'Keine passenden Vorlagen gefunden',
+        noSearchMatchesDesc: 'Passen Sie Ihren Suchbegriff oder das gewählte Niveau an.',
+        matchingCountLabel: 'Treffer',
+      },
+      warmup: {
+        buttonLabel: 'Warm-up Generator',
+        hideButtonLabel: 'Warm-up ausblenden',
+        panelTitle: 'Warm-up Generator (Dynamisches Dehnen & Mobilität)',
+        panelSubtitle: 'Fügt passende dynamische Dehn- und Mobilitätsübungen an den Anfang des Plans ein.',
+        focusLabel: 'Trainingsfokus',
+        addToStartBtn: 'Warm-up an den Anfang einfügen',
+        addedToast: '3 Warm-up- & Mobilitätsübungen an den Anfang des Trainings eingefügt.',
+        alreadyAddedToast: 'Diese Warm-up-Übungen sind bereits im Trainingsplan enthalten.',
+        badgeLabel: 'Warm-up & Mobility',
+        focuses: {
+          upper_push: 'Oberkörper Push (Brust & Schultern)',
+          upper_pull: 'Oberkörper Pull (Rücken & Zug)',
+          upper_body: 'Oberkörper Gesamt',
+          lower_body: 'Beine & Unterkörper',
+          core: 'Core & Rumpfstabilität',
+          full_body: 'Ganzkörper & Athletik',
+        },
+      },
     },
     athlete: {
       welcome: 'Athleten-Cockpit',
@@ -295,21 +650,129 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationBundle> = {
       actualLoad: 'Ist-Last (kg)',
       actualReps: 'Ist-Wdh.',
       historyTitle: 'Trainingshistorie & Protokoll',
-      progressTitle: 'Volumen-Entwicklung (kg)',
+      progressTitle: 'Trainings- & Kraftverlauf',
       messageTrainer: 'Trainer schreiben',
+      progression: {
+        combinedTab: 'Volumen & Last',
+        volumeTab: 'Volumen',
+        strengthTab: 'Kraftverlauf',
+        allExercises: 'Alle Übungen',
+        range14: '14T',
+        range30: '30T',
+        rangeAll: 'Alle',
+        peakLoad: 'Max. Last',
+        est1Rm: 'Gesch. 1RM',
+        sessionsLogged: 'Trainingstage',
+        volumeMetric: 'Volumen',
+        loadMetric: 'Top-Last',
+        est1RmMetric: 'Gesch. 1RM',
+        emptyFiltered: 'Keine protokollierten Sätze für diesen Zeitraum oder diese Übung.',
+        logWorkoutBtn: 'Training erfassen',
+        hideLogFormBtn: 'Schließen',
+        dateLabel: 'Datum',
+        sessionTitleLabel: 'Einheit / Fokus (optional)',
+        sessionTitlePlaceholder: 'z. B. Freies Krafttraining',
+        exerciseLabel: 'Übung',
+        exercisePlaceholder: 'z. B. Kniebeuge, Bankdrücken…',
+        setsLabel: 'Sätze',
+        repsLabel: 'Wdh.',
+        loadLabel: 'Last (kg)',
+        notesLabel: 'Notiz (optional)',
+        notesPlaceholder: 'z. B. RPE 8, saubere Technik',
+        saveLogBtn: 'Eintrag speichern',
+        estimatedVolumeLabel: 'Berechnetes Volumen',
+        recentLogsTitle: 'Letzte Trainingseinträge',
+        deleteLogAria: 'Eintrag löschen',
+        emptyCtaHint: 'Erfasse deine erste Übung direkt hier, um Volumen- und Kraftkurven zu starten.',
+      },
+      timer: {
+        title: 'Pausen- & Intervalltimer',
+        restTab: 'Satzpause',
+        intervalTab: 'Intervall',
+        start: 'Starten',
+        pause: 'Pausieren',
+        resume: 'Fortsetzen',
+        reset: 'Zurücksetzen',
+        restCompleted: 'Pause beendet — nächster Satz!',
+        intervalCompleted: 'Intervallblock abgeschlossen!',
+        workPhase: 'Belastung',
+        restPhase: 'Pause',
+        roundLabel: 'Runde',
+        workDuration: 'Belastung (Sek.)',
+        restDuration: 'Pause (Sek.)',
+        rounds: 'Runden',
+        autoStartLabel: 'Auto-Pause nach Satz',
+        soundLabel: 'Signalton',
+        startRestPrefix: 'Pause',
+        activeExercise: 'Aktive Übung',
+        customRestHint: 'Vorgabe aus Übung oder Preset wählen',
+      },
+      bodyMetrics: {
+        title: 'Körpergewicht & Körperfettverlauf',
+        subtitle: 'Langfristige Entwicklung von Körpergewicht, Körperfettanteil und fettfreier Masse.',
+        bothTab: 'Beides',
+        weightTab: 'Gewicht',
+        bodyFatTab: 'Körperfett',
+        range30: '30T',
+        range90: '90T',
+        rangeAll: 'Alle',
+        currentWeight: 'Aktuelles Gewicht',
+        currentBodyFat: 'Körperfettanteil',
+        leanMass: 'Fettfreie Masse',
+        fatMass: 'Fettmasse',
+        entriesLabel: 'Messungen',
+        weightUnitLabel: 'Gewicht (kg)',
+        bodyFatUnitLabel: 'Körperfett (%)',
+        logBtn: 'Messung erfassen',
+        hideFormBtn: 'Formular ausblenden',
+        dateLabel: 'Datum',
+        weightLabel: 'Gewicht (kg)',
+        bodyFatLabel: 'Körperfett (%)',
+        noteLabel: 'Notiz (optional)',
+        notePlaceholder: 'z. B. Morgenmessung nüchtern',
+        saveBtn: 'Messung speichern',
+        recentEntriesTitle: 'Letzte Check-ins',
+        emptyState: 'Noch keine Körperdaten im gewählten Zeitraum protokolliert.',
+        deleteEntryAria: 'Messung löschen',
+      },
     },
     messages: {
       title: 'Direktnachrichten',
-      searchPlaceholder: 'Benutzername oder E-Mail-Adresse eingeben…',
+      searchPlaceholder: 'Nutzer oder E-Mail suchen…',
       searchButton: 'Nutzer finden',
-      conversations: 'Unterhaltungen',
-      noConversations: 'Noch keine Unterhaltungen gestartet.',
-      startChatHint: 'Suchen Sie oben nach einem Benutzernamen oder einer E-Mail-Adresse, um eine Verbindung zu starten.',
+      conversations: 'Chats',
+      contactsSection: 'Alle Kontakte — antippen zum Chatten',
+      noConversations: 'Noch keine Chats.',
+      startChatHint: 'Tippen Sie oben einen Namen oder @Benutzernamen ein und wählen Sie die Person direkt aus.',
       typeMessage: 'Nachricht schreiben…',
       send: 'Senden',
       unread: 'Ungelesen',
-      userNotFound: 'Kein aktives Profil unter diesem Benutzernamen oder dieser E-Mail gefunden.',
+      userNotFound: 'Kein aktives Profil gefunden.',
       startConversation: 'Chat starten',
+      noMessagesYet: 'Noch keine Nachrichten. Senden Sie die erste Nachricht!',
+      backToChats: 'Zurück zu den Chats',
+      tapToOpenChat: 'Antippen zum Chatten',
+      emptyCanvasTitle: 'Wählen Sie einen Chat oder suchen Sie oben nach einem Nutzer',
+      attachPhoto: 'Foto',
+      attachVideo: 'Video',
+      attachPdf: 'PDF',
+      removeAttachment: 'Anhang entfernen',
+      uploadingAttachment: 'Wird hochgeladen…',
+      loadingAttachment: 'Anhang wird geladen…',
+      retryAttachment: 'Erneut laden',
+      openFile: 'Öffnen',
+      downloadPdf: 'PDF öffnen',
+      invalidFileType: 'Nicht unterstütztes Dateiformat. Erlaubt: JPG/PNG/WebP, PDF, MP4/WebM/MOV.',
+      fileTooLarge: 'Die Datei überschreitet das Limit von 50 MB (Foto, PDF & Video).',
+      emptyFileError: 'Die ausgewählte Datei ist leer.',
+      unsafeFileNameError: 'Bitte benennen Sie die Datei ohne Sonderzeichen oder Pfade um.',
+      deleteMessage: 'Nachricht löschen',
+      deleteConfirmTitle: 'Nachricht löschen?',
+      deleteConfirmHint: 'Wählen Sie, ob diese Nachricht nur für Sie oder für alle Teilnehmenden gelöscht werden soll.',
+      deleteForEveryone: 'Für alle löschen',
+      deleteForMe: 'Für mich löschen',
+      deletedByMe: 'Sie haben diese Nachricht gelöscht',
+      deletedForEveryone: 'Diese Nachricht wurde gelöscht',
     },
     admin: {
       title: 'Plattform-Administration',
@@ -356,6 +819,99 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationBundle> = {
       settingsTitle: 'Push-Benachrichtigungen',
       settingsDesc: 'Erhalten Sie Echtzeit-Hinweise bei neuen Trainingsplänen, Direktnachrichten und protokollierten Einheiten.',
     },
+    nutrition: {
+      title: 'Ernährung & Makronährstoffe',
+      subtitle: 'Tägliche Kalorien- und Makro-Protokollierung abgestimmt auf Trainings- und Ruhetage.',
+      dateLabel: 'Datum',
+      trainingDayBadge: 'Trainingstag',
+      restDayBadge: 'Ruhetag',
+      trainingDayHint: 'Aktive Einheit geplant — Kalorien- und Kohlenhydratziel automatisch erhöht.',
+      restDayHint: 'Kein Training geplant — Basis-Regenerationsziel aktiv.',
+      caloriesLabel: 'Kalorien',
+      proteinLabel: 'Protein',
+      carbsLabel: 'Kohlenhydrate',
+      fatLabel: 'Fett',
+      remainingLabel: 'Verbleibend',
+      overLabel: 'Über Ziel',
+      macroSplitTitle: 'Makro-Verteilung (Energieanteil)',
+      trendChartTitle: '7-Tage Kalorienabgleich vs. Trainingsziel',
+      actualCalories: 'Erfasst (kcal)',
+      targetCaloriesLine: 'Tagesziel (kcal)',
+      addMealTitle: 'Mahlzeit erfassen',
+      quickTemplatesLabel: 'Schnellvorlagen',
+      mealTypeLabel: 'Mahlzeit',
+      foodNameLabel: 'Lebensmittel / Gericht',
+      foodNamePlaceholder: 'z. B. Hähnchenbrust, Reis & Brokkoli',
+      autoCalcKcal: 'kcal aus Makros (4-4-9) berechnen',
+      notesLabel: 'Notiz (optional)',
+      notesPlaceholder: 'z. B. 60 Min. vor dem Training',
+      addMealBtn: 'Mahlzeit speichern',
+      mealsLogTitle: 'Tagesprotokoll',
+      emptyDay: 'Für dieses Datum wurden noch keine Mahlzeiten erfasst.',
+      targetsTitle: 'Tagesziele & Trainingstag-Abgleich',
+      editTargetsBtn: 'Ziele anpassen',
+      baseCaloriesLabel: 'Basis-Kalorien (Ruhetag)',
+      trainingBonusLabel: 'Trainingstag-Bonus (kcal)',
+      saveTargetsBtn: 'Ziele speichern',
+      athleteSelectorLabel: 'Athlet auswählen',
+      noAthleteSelected: 'Wählen Sie einen Athleten aus, um dessen Ernährungsprotokoll einzusehen.',
+      statusLabels: {
+        empty: 'Noch keine Einträge',
+        under_target: 'Unter Tagesziel',
+        on_track: 'Im Zielkorridor',
+        over_target: 'Über Tagesziel',
+      },
+      mealTypes: {
+        breakfast: 'Frühstück',
+        lunch: 'Mittagessen',
+        dinner: 'Abendessen',
+        snack: 'Snack',
+        pre_post_workout: 'Pre / Post-Workout',
+      },
+      waterTargetLabel: 'Wasserziel (ml)',
+      hydration: {
+        title: 'Hydration & Wasserzufuhr',
+        subtitle: 'Tägliche Flüssigkeitsbilanz inkl. Trainingstag-Zuschlag und 7-Tage-Trend.',
+        dailyTargetLabel: 'Tagesziel',
+        trainingBonusNote: '+500 ml Trainingstag-Ausgleich aktiv',
+        remainingLabel: 'Noch offen',
+        goalMetLabel: 'Tagesziel erreicht',
+        customAmountLabel: 'Menge (ml)',
+        customNotePlaceholder: 'Notiz (optional, z. B. Elektrolyte)',
+        addBtn: 'Erfassen',
+        todayEntriesTitle: 'Heutige Einträge',
+        emptyDay: 'Für diesen Tag noch kein Wasser erfasst.',
+        weeklySummaryTitle: '7-Tage Wochenübersicht',
+        weeklyAverageLabel: 'Ø pro Tag',
+        weeklyTotalLabel: 'Wochengesamt',
+        goalDaysLabel: 'Zieltage',
+        daysUnit: 'Tage',
+      },
+    },
+    calendar: {
+      subtitle: 'Monatsübersicht aller geplanten und abgeschlossenen Trainingseinheiten.',
+      suggestFrequencyBtn: 'KI-Frequenz empfehlen',
+      analyzingBtn: 'Analysiere Daten…',
+      athleteSelectorLabel: 'Athlet für Analyse',
+      noAthleteAvailable: 'Kein verknüpfter Athlet für die Analyse gefunden.',
+      resultTitle: 'KI-Empfehlung zur Trainingsfrequenz',
+      recommendedPerWeek: 'Empfohlen pro Woche',
+      perWeekShort: 'Woche',
+      recommendedDaysLabel: 'Optimale Trainingstage',
+      confidenceLabel: 'Datenbasis',
+      confidenceLevels: {
+        high: 'Hoch',
+        medium: 'Mittel',
+        low: 'Gering',
+      },
+      observedFreqLabel: 'Aktuelle Frequenz (28T)',
+      completionRateLabel: 'Abschlussquote',
+      loggedSessionsLabel: 'Protokollierte Tage',
+      volumeTrendLabel: 'Volumentrend',
+      recoveryLabel: 'Regenerationshinweis',
+      focusLabel: 'Empfohlene Wochenstruktur',
+      refreshBtn: 'Neu berechnen',
+    },
   },
   en: {
     brand: 'FormWerk',
@@ -363,7 +919,9 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationBundle> = {
     nav: {
       overview: 'Overview',
       workouts: 'Workouts',
+      templates: 'Workout Templates',
       library: 'Exercise Library',
+      nutrition: 'Nutrition',
       calendar: 'Calendar',
       clients: 'Athletes',
       messages: 'Messages',
@@ -429,6 +987,15 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationBundle> = {
       language: 'Language',
       previewBanner: 'Interactive preview mode — mutations run locally.',
       exitPreview: 'Exit preview',
+      theme: {
+        label: 'Theme',
+        light: 'Light',
+        dark: 'Dark',
+        switchToDark: 'Switch to dark theme',
+        switchToLight: 'Switch to light theme',
+        appearanceTitle: 'Appearance',
+        appearanceDesc: 'Choose between light and dark mode across the entire application.',
+      },
     },
     trainer: {
       welcome: 'Trainer Control',
@@ -456,6 +1023,72 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationBundle> = {
       loadKg: 'Load (kg)',
       restSec: 'Rest (sec)',
       notes: 'Form Cue',
+      saveTraining: 'Save Training',
+      trainingSession: {
+        sectionTitle: 'Saved Training Sessions',
+        newSessionBtn: 'New Training Session',
+        hideBuilderBtn: 'Close Builder',
+        savedToast: 'Training session saved to your account.',
+        emptyState: 'No saved training sessions yet.',
+        hint: 'Saves the current workout inputs directly as a session entry for your account.',
+        totalVolumeLabel: 'Total Volume',
+        exercisesCountLabel: 'Exercises',
+      },
+      templates: {
+        assignedTab: 'Assigned Workouts',
+        templatesTab: 'Workout Templates',
+        subtitle: 'Save, refine, and quickly assign reusable training programs to your athletes.',
+        createTemplate: 'Create Template',
+        editTemplate: 'Edit Template',
+        saveAsTemplate: 'Save as Template',
+        savedAsTemplateToast: 'Saved workout as a reusable template.',
+        loadFromTemplate: 'Load from Template',
+        hideTemplatePicker: 'Hide Templates',
+        quickAssign: 'Quick Assign',
+        assignTitle: 'Assign Template to Athlete',
+        assignSubmit: 'Assign Workout Plan',
+        assignSuccess: 'Workout assigned from template.',
+        customizeInBuilder: 'Customize in Builder',
+        searchPlaceholder: 'Search template name, muscle group, or exercise type…',
+        allLevels: 'All Levels',
+        durationMin: 'Duration (min)',
+        levelLabel: 'Level',
+        emptyTitle: 'No workout templates yet',
+        emptyDesc: 'Save recurring training sessions as templates to assign programs in seconds.',
+        exercisesCount: 'Exercises',
+        setsTotal: 'Sets',
+        useTemplate: 'Load',
+        backToWorkouts: 'Back to Workouts',
+        openTemplatesView: 'Manage Templates',
+        totalTemplatesLabel: 'Saved Templates',
+        totalExercisesLabel: 'Total Exercises',
+        avgDurationLabel: 'Avg. Duration',
+        assignedWorkoutsLabel: 'Assigned Workouts',
+        clearSearch: 'Clear search',
+        resetFilters: 'Reset filters',
+        noSearchMatchesTitle: 'No matching templates found',
+        noSearchMatchesDesc: 'Try a different template name, exercise type, or difficulty level.',
+        matchingCountLabel: 'Matches',
+      },
+      warmup: {
+        buttonLabel: 'Warm-up Generator',
+        hideButtonLabel: 'Hide Warm-up',
+        panelTitle: 'Warm-up Generator (Dynamic Stretching & Mobility)',
+        panelSubtitle: 'Prepends targeted dynamic stretching and mobility drills to the start of the workout.',
+        focusLabel: 'Training Focus',
+        addToStartBtn: 'Add Warm-up to Start',
+        addedToast: 'Added 3 dynamic warm-up & mobility exercises to the start of the workout.',
+        alreadyAddedToast: 'These warm-up exercises are already included in the workout.',
+        badgeLabel: 'Warm-up & Mobility',
+        focuses: {
+          upper_push: 'Upper Body Push (Chest & Shoulders)',
+          upper_pull: 'Upper Body Pull (Back & Lats)',
+          upper_body: 'Upper Body General',
+          lower_body: 'Lower Body & Legs',
+          core: 'Core & Trunk Stability',
+          full_body: 'Full Body & Athletic',
+        },
+      },
     },
     athlete: {
       welcome: 'Athlete Hub',
@@ -473,21 +1106,129 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationBundle> = {
       actualLoad: 'Actual Load (kg)',
       actualReps: 'Actual Reps',
       historyTitle: 'Workout History & Logs',
-      progressTitle: 'Volume Progression (kg)',
+      progressTitle: 'Volume & Strength Progression',
       messageTrainer: 'Message Trainer',
+      progression: {
+        combinedTab: 'Volume & Weight',
+        volumeTab: 'Volume',
+        strengthTab: 'Strength',
+        allExercises: 'All Exercises',
+        range14: '14D',
+        range30: '30D',
+        rangeAll: 'All',
+        peakLoad: 'Peak Load',
+        est1Rm: 'Est. 1RM',
+        sessionsLogged: 'Training Days',
+        volumeMetric: 'Volume',
+        loadMetric: 'Top Load',
+        est1RmMetric: 'Est. 1RM',
+        emptyFiltered: 'No logged sets for this timeframe or exercise yet.',
+        logWorkoutBtn: 'Log Workout',
+        hideLogFormBtn: 'Close',
+        dateLabel: 'Date',
+        sessionTitleLabel: 'Session / Focus (optional)',
+        sessionTitlePlaceholder: 'e.g. Free Strength Session',
+        exerciseLabel: 'Exercise',
+        exercisePlaceholder: 'e.g. Squat, Bench Press…',
+        setsLabel: 'Sets',
+        repsLabel: 'Reps',
+        loadLabel: 'Load (kg)',
+        notesLabel: 'Notes (optional)',
+        notesPlaceholder: 'e.g. RPE 8, clean form',
+        saveLogBtn: 'Save Record',
+        estimatedVolumeLabel: 'Calculated Volume',
+        recentLogsTitle: 'Recent Workout Logs',
+        deleteLogAria: 'Delete log',
+        emptyCtaHint: 'Log your first exercise here to start tracking volume and strength trends.',
+      },
+      timer: {
+        title: 'Rest & Interval Timer',
+        restTab: 'Set Rest',
+        intervalTab: 'Interval',
+        start: 'Start',
+        pause: 'Pause',
+        resume: 'Resume',
+        reset: 'Reset',
+        restCompleted: 'Rest complete — next set!',
+        intervalCompleted: 'Interval block completed!',
+        workPhase: 'Work',
+        restPhase: 'Rest',
+        roundLabel: 'Round',
+        workDuration: 'Work (sec)',
+        restDuration: 'Rest (sec)',
+        rounds: 'Rounds',
+        autoStartLabel: 'Auto-rest on set log',
+        soundLabel: 'Audio cue',
+        startRestPrefix: 'Rest',
+        activeExercise: 'Active exercise',
+        customRestHint: 'Select a preset or launch directly from any exercise',
+      },
+      bodyMetrics: {
+        title: 'Weight & Body Fat Trends',
+        subtitle: 'Track body weight, body fat percentage, and estimated lean mass over time.',
+        bothTab: 'Both',
+        weightTab: 'Weight',
+        bodyFatTab: 'Body Fat',
+        range30: '30D',
+        range90: '90D',
+        rangeAll: 'All',
+        currentWeight: 'Current Weight',
+        currentBodyFat: 'Body Fat %',
+        leanMass: 'Lean Mass',
+        fatMass: 'Fat Mass',
+        entriesLabel: 'Check-ins',
+        weightUnitLabel: 'Weight (kg)',
+        bodyFatUnitLabel: 'Body Fat (%)',
+        logBtn: 'Log Check-in',
+        hideFormBtn: 'Hide Form',
+        dateLabel: 'Date',
+        weightLabel: 'Weight (kg)',
+        bodyFatLabel: 'Body Fat (%)',
+        noteLabel: 'Note (optional)',
+        notePlaceholder: 'e.g. Fasted morning weigh-in',
+        saveBtn: 'Save Check-in',
+        recentEntriesTitle: 'Recent Check-ins',
+        emptyState: 'No body composition check-ins logged for this timeframe yet.',
+        deleteEntryAria: 'Delete check-in',
+      },
     },
     messages: {
       title: 'Direct Messages',
-      searchPlaceholder: 'Search by username or email…',
+      searchPlaceholder: 'Search users or email…',
       searchButton: 'Find User',
-      conversations: 'Conversations',
-      noConversations: 'No conversations started yet.',
-      startChatHint: 'Search by username or email above to start a private conversation.',
+      conversations: 'Chats',
+      contactsSection: 'Contacts — click to chat',
+      noConversations: 'No chats yet.',
+      startChatHint: 'Type a name, @username, or email above and click a person to start chatting immediately.',
       typeMessage: 'Write a message…',
       send: 'Send',
       unread: 'Unread',
-      userNotFound: 'No active user found for this username or email.',
+      userNotFound: 'No active user found.',
       startConversation: 'Start Chat',
+      noMessagesYet: 'No messages yet. Say hello!',
+      backToChats: 'Back to chats',
+      tapToOpenChat: 'Click to open chat',
+      emptyCanvasTitle: 'Select a chat or search for any user on the left',
+      attachPhoto: 'Photo',
+      attachVideo: 'Video',
+      attachPdf: 'PDF',
+      removeAttachment: 'Remove attachment',
+      uploadingAttachment: 'Uploading…',
+      loadingAttachment: 'Loading attachment…',
+      retryAttachment: 'Retry loading',
+      openFile: 'Open',
+      downloadPdf: 'Open PDF',
+      invalidFileType: 'Unsupported file type. Allowed: JPG/PNG/WebP, PDF, MP4/WebM/MOV.',
+      fileTooLarge: 'File exceeds the 50 MB limit (Photo, PDF & Video).',
+      emptyFileError: 'Selected file is empty.',
+      unsafeFileNameError: 'Please rename the file using standard letters, numbers, dots, or dashes.',
+      deleteMessage: 'Delete message',
+      deleteConfirmTitle: 'Delete message?',
+      deleteConfirmHint: 'Choose whether to remove this message just for you or for everyone in the chat.',
+      deleteForEveryone: 'Delete for everyone',
+      deleteForMe: 'Delete for me',
+      deletedByMe: 'You deleted this message',
+      deletedForEveryone: 'This message was deleted',
     },
     admin: {
       title: 'Platform Administration',
@@ -534,6 +1275,99 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationBundle> = {
       settingsTitle: 'Push Notifications',
       settingsDesc: 'Receive real-time alerts for newly assigned workouts, direct messages, and logged sessions.',
     },
+    nutrition: {
+      title: 'Nutrition & Macros',
+      subtitle: 'Track daily calories and macronutrients aligned with training and recovery days.',
+      dateLabel: 'Date',
+      trainingDayBadge: 'Training Day',
+      restDayBadge: 'Rest Day',
+      trainingDayHint: 'Scheduled session detected — calorie and carbohydrate targets automatically boosted.',
+      restDayHint: 'No session scheduled — baseline recovery target active.',
+      caloriesLabel: 'Calories',
+      proteinLabel: 'Protein',
+      carbsLabel: 'Carbohydrates',
+      fatLabel: 'Fat',
+      remainingLabel: 'Remaining',
+      overLabel: 'Over target',
+      macroSplitTitle: 'Macro Energy Split',
+      trendChartTitle: '7-Day Calorie Intake vs. Training Plan Target',
+      actualCalories: 'Logged (kcal)',
+      targetCaloriesLine: 'Daily Target (kcal)',
+      addMealTitle: 'Log Meal',
+      quickTemplatesLabel: 'Quick Templates',
+      mealTypeLabel: 'Meal Type',
+      foodNameLabel: 'Food / Meal Name',
+      foodNamePlaceholder: 'e.g. Chicken breast, rice & broccoli',
+      autoCalcKcal: 'Auto-calculate kcal from macros (4-4-9)',
+      notesLabel: 'Notes (optional)',
+      notesPlaceholder: 'e.g. 60 min pre-workout',
+      addMealBtn: 'Save Meal',
+      mealsLogTitle: 'Daily Log',
+      emptyDay: 'No meals logged for this date yet.',
+      targetsTitle: 'Daily Targets & Training-Day Alignment',
+      editTargetsBtn: 'Edit Targets',
+      baseCaloriesLabel: 'Baseline Calories (Rest Day)',
+      trainingBonusLabel: 'Training-Day Bonus (kcal)',
+      saveTargetsBtn: 'Save Targets',
+      athleteSelectorLabel: 'Select Athlete',
+      noAthleteSelected: 'Select an athlete to review their daily nutrition log.',
+      statusLabels: {
+        empty: 'No entries yet',
+        under_target: 'Below target',
+        on_track: 'On track',
+        over_target: 'Above target',
+      },
+      mealTypes: {
+        breakfast: 'Breakfast',
+        lunch: 'Lunch',
+        dinner: 'Dinner',
+        snack: 'Snack',
+        pre_post_workout: 'Pre / Post-Workout',
+      },
+      waterTargetLabel: 'Water Target (ml)',
+      hydration: {
+        title: 'Daily Hydration & Water Intake',
+        subtitle: 'Track fluid intake with training-day adjustments and 7-day consistency.',
+        dailyTargetLabel: 'Daily Goal',
+        trainingBonusNote: '+500 ml training-day boost active',
+        remainingLabel: 'Remaining',
+        goalMetLabel: 'Daily goal met',
+        customAmountLabel: 'Amount (ml)',
+        customNotePlaceholder: 'Note (optional, e.g. electrolytes)',
+        addBtn: 'Log Water',
+        todayEntriesTitle: 'Entries for Date',
+        emptyDay: 'No water entries logged for this date yet.',
+        weeklySummaryTitle: '7-Day Weekly Summary',
+        weeklyAverageLabel: 'Daily Avg',
+        weeklyTotalLabel: 'Weekly Total',
+        goalDaysLabel: 'Goal Days',
+        daysUnit: 'days',
+      },
+    },
+    calendar: {
+      subtitle: 'Monthly overview of all scheduled and completed training sessions.',
+      suggestFrequencyBtn: 'Suggest AI Frequency',
+      analyzingBtn: 'Analyzing data…',
+      athleteSelectorLabel: 'Athlete to analyze',
+      noAthleteAvailable: 'No linked athlete available for analysis.',
+      resultTitle: 'AI Training Frequency Recommendation',
+      recommendedPerWeek: 'Recommended per week',
+      perWeekShort: 'week',
+      recommendedDaysLabel: 'Optimal training days',
+      confidenceLabel: 'Confidence',
+      confidenceLevels: {
+        high: 'High',
+        medium: 'Medium',
+        low: 'Low',
+      },
+      observedFreqLabel: 'Observed frequency (28d)',
+      completionRateLabel: 'Completion rate',
+      loggedSessionsLabel: 'Logged days',
+      volumeTrendLabel: 'Volume trend',
+      recoveryLabel: 'Recovery guidance',
+      focusLabel: 'Suggested weekly split',
+      refreshBtn: 'Recalculate',
+    },
   },
   pt: {
     brand: 'FormWerk',
@@ -541,7 +1375,9 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationBundle> = {
     nav: {
       overview: 'Visão Geral',
       workouts: 'Treinos',
+      templates: 'Modelos de Treino',
       library: 'Biblioteca de Exercícios',
+      nutrition: 'Nutrição',
       calendar: 'Calendário',
       clients: 'Alunos',
       messages: 'Mensagens',
@@ -607,6 +1443,15 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationBundle> = {
       language: 'Idioma',
       previewBanner: 'Modo de visualização interativa — alterações simuladas localmente.',
       exitPreview: 'Sair da visualização',
+      theme: {
+        label: 'Tema',
+        light: 'Claro',
+        dark: 'Escuro',
+        switchToDark: 'Ativar modo escuro',
+        switchToLight: 'Ativar modo claro',
+        appearanceTitle: 'Aparência',
+        appearanceDesc: 'Escolha entre os modos claro e escuro para toda a plataforma.',
+      },
     },
     trainer: {
       welcome: 'Painel do Treinador',
@@ -634,6 +1479,72 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationBundle> = {
       loadKg: 'Carga (kg)',
       restSec: 'Descanso (s)',
       notes: 'Observação técnica',
+      saveTraining: 'Salvar Treino',
+      trainingSession: {
+        sectionTitle: 'Sessões de Treino Salvas',
+        newSessionBtn: 'Nova Sessão de Treino',
+        hideBuilderBtn: 'Fechar Editor',
+        savedToast: 'Sessão de treino salva na sua conta.',
+        emptyState: 'Nenhuma sessão de treino salva ainda.',
+        hint: 'Salva os campos atuais diretamente como uma sessão de treino para a sua conta.',
+        totalVolumeLabel: 'Volume Total',
+        exercisesCountLabel: 'Exercícios',
+      },
+      templates: {
+        assignedTab: 'Treinos Atribuídos',
+        templatesTab: 'Modelos de Treino',
+        subtitle: 'Salve, edite e atribua rapidamente programas de treino reutilizáveis aos seus alunos.',
+        createTemplate: 'Criar Novo Modelo',
+        editTemplate: 'Editar Modelo',
+        saveAsTemplate: 'Salvar como Modelo',
+        savedAsTemplateToast: 'Treino salvo nos modelos reutilizáveis.',
+        loadFromTemplate: 'Carregar de Modelo',
+        hideTemplatePicker: 'Ocultar Modelos',
+        quickAssign: 'Atribuir Rápido',
+        assignTitle: 'Atribuir Modelo ao Aluno',
+        assignSubmit: 'Atribuir Treino Agora',
+        assignSuccess: 'Treino atribuído a partir do modelo.',
+        customizeInBuilder: 'Personalizar no Editor',
+        searchPlaceholder: 'Buscar por nome do modelo, grupo muscular ou exercício…',
+        allLevels: 'Todos os Níveis',
+        durationMin: 'Duração (min)',
+        levelLabel: 'Nível',
+        emptyTitle: 'Nenhum modelo de treino ainda',
+        emptyDesc: 'Salve seus programas recorrentes como modelos para planejar treinos em segundos.',
+        exercisesCount: 'Exercícios',
+        setsTotal: 'Séries',
+        useTemplate: 'Carregar',
+        backToWorkouts: 'Voltar para Treinos',
+        openTemplatesView: 'Gerenciar Modelos',
+        totalTemplatesLabel: 'Modelos Salvos',
+        totalExercisesLabel: 'Total de Exercícios',
+        avgDurationLabel: 'Duração Média',
+        assignedWorkoutsLabel: 'Treinos Atribuídos',
+        clearSearch: 'Limpar busca',
+        resetFilters: 'Limpar filtros',
+        noSearchMatchesTitle: 'Nenhum modelo encontrado',
+        noSearchMatchesDesc: 'Tente buscar por outro nome, tipo de exercício ou nível.',
+        matchingCountLabel: 'Resultados',
+      },
+      warmup: {
+        buttonLabel: 'Gerador de Aquecimento',
+        hideButtonLabel: 'Ocultar Aquecimento',
+        panelTitle: 'Gerador de Aquecimento (Alongamento Dinâmico e Mobilidade)',
+        panelSubtitle: 'Adiciona exercícios de alongamento dinâmico e mobilidade no início do treino conforme o foco.',
+        focusLabel: 'Foco do Treino',
+        addToStartBtn: 'Adicionar Aquecimento ao Início',
+        addedToast: '3 exercícios dinâmicos de aquecimento e mobilidade adicionados ao início do treino.',
+        alreadyAddedToast: 'Estes exercícios de aquecimento já estão incluídos no treino.',
+        badgeLabel: 'Aquecimento & Mobilidade',
+        focuses: {
+          upper_push: 'Superior Empurrar (Peito e Ombros)',
+          upper_pull: 'Superior Puxar (Costas e Dorsais)',
+          upper_body: 'Membros Superiores Geral',
+          lower_body: 'Inferiores e Pernas',
+          core: 'Core e Estabilidade',
+          full_body: 'Corpo Inteiro e Atlético',
+        },
+      },
     },
     athlete: {
       welcome: 'Painel do Aluno',
@@ -651,21 +1562,129 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationBundle> = {
       actualLoad: 'Carga Real (kg)',
       actualReps: 'Reps Reais',
       historyTitle: 'Histórico de Treinos',
-      progressTitle: 'Evolução de Volume (kg)',
+      progressTitle: 'Evolução de Volume e Força',
       messageTrainer: 'Enviar Mensagem',
+      progression: {
+        combinedTab: 'Volume & Carga',
+        volumeTab: 'Volume',
+        strengthTab: 'Força',
+        allExercises: 'Todos os Exercícios',
+        range14: '14D',
+        range30: '30D',
+        rangeAll: 'Tudo',
+        peakLoad: 'Carga Máx.',
+        est1Rm: '1RM Est.',
+        sessionsLogged: 'Dias Treinados',
+        volumeMetric: 'Volume',
+        loadMetric: 'Carga Máx.',
+        est1RmMetric: '1RM Est.',
+        emptyFiltered: 'Nenhum registro encontrado para este período ou exercício.',
+        logWorkoutBtn: 'Registrar Treino',
+        hideLogFormBtn: 'Fechar',
+        dateLabel: 'Data',
+        sessionTitleLabel: 'Treino / Foco (opcional)',
+        sessionTitlePlaceholder: 'Ex.: Treino de Força Livre',
+        exerciseLabel: 'Exercício',
+        exercisePlaceholder: 'Ex.: Agachamento, Supino…',
+        setsLabel: 'Séries',
+        repsLabel: 'Reps',
+        loadLabel: 'Carga (kg)',
+        notesLabel: 'Observação (opcional)',
+        notesPlaceholder: 'Ex.: RPE 8, execução limpa',
+        saveLogBtn: 'Salvar Registro',
+        estimatedVolumeLabel: 'Volume Calculado',
+        recentLogsTitle: 'Registros Recentes',
+        deleteLogAria: 'Excluir registro',
+        emptyCtaHint: 'Registre seu primeiro exercício aqui para começar a acompanhar volume e força.',
+      },
+      timer: {
+        title: 'Timer de Descanso e Intervalos',
+        restTab: 'Descanso',
+        intervalTab: 'Intervalado',
+        start: 'Iniciar',
+        pause: 'Pausar',
+        resume: 'Retomar',
+        reset: 'Reiniciar',
+        restCompleted: 'Descanso finalizado — próxima série!',
+        intervalCompleted: 'Bloco intervalado concluído!',
+        workPhase: 'Execução',
+        restPhase: 'Descanso',
+        roundLabel: 'Série/Round',
+        workDuration: 'Execução (s)',
+        restDuration: 'Descanso (s)',
+        rounds: 'Rounds',
+        autoStartLabel: 'Iniciar descanso ao concluir',
+        soundLabel: 'Alerta sonoro',
+        startRestPrefix: 'Descanso',
+        activeExercise: 'Exercício ativo',
+        customRestHint: 'Escolha um tempo ou inicie direto de qualquer exercício',
+      },
+      bodyMetrics: {
+        title: 'Evolução de Peso e Percentual de Gordura',
+        subtitle: 'Acompanhe peso corporal, percentual de gordura e massa magra estimada ao longo do tempo.',
+        bothTab: 'Ambos',
+        weightTab: 'Peso',
+        bodyFatTab: 'Gordura %',
+        range30: '30D',
+        range90: '90D',
+        rangeAll: 'Tudo',
+        currentWeight: 'Peso Atual',
+        currentBodyFat: 'Gordura Corporal',
+        leanMass: 'Massa Magra',
+        fatMass: 'Massa Gorda',
+        entriesLabel: 'Registros',
+        weightUnitLabel: 'Peso (kg)',
+        bodyFatUnitLabel: 'Gordura (%)',
+        logBtn: 'Registrar Medição',
+        hideFormBtn: 'Ocultar Formulário',
+        dateLabel: 'Data',
+        weightLabel: 'Peso (kg)',
+        bodyFatLabel: 'Gordura (%)',
+        noteLabel: 'Observação (opcional)',
+        notePlaceholder: 'ex.: Pesagem em jejum pela manhã',
+        saveBtn: 'Salvar Medição',
+        recentEntriesTitle: 'Medições Recentes',
+        emptyState: 'Nenhuma medição corporal registrada para este período.',
+        deleteEntryAria: 'Excluir medição',
+      },
     },
     messages: {
       title: 'Mensagens Diretas',
-      searchPlaceholder: 'Buscar por nome de usuário ou e-mail…',
+      searchPlaceholder: 'Buscar usuário ou e-mail…',
       searchButton: 'Encontrar Usuário',
       conversations: 'Conversas',
+      contactsSection: 'Contatos — clique para conversar',
       noConversations: 'Nenhuma conversa iniciada.',
-      startChatHint: 'Busque acima pelo nome de usuário ou e-mail para iniciar uma conversa privada.',
+      startChatHint: 'Digite um nome, @usuário ou e-mail acima e clique na pessoa para abrir o chat na hora.',
       typeMessage: 'Escreva sua mensagem…',
       send: 'Enviar',
       unread: 'Não lida',
-      userNotFound: 'Nenhum usuário ativo encontrado com esse nome ou e-mail.',
+      userNotFound: 'Nenhum usuário ativo encontrado.',
       startConversation: 'Iniciar Chat',
+      noMessagesYet: 'Nenhuma mensagem ainda. Envie a primeira!',
+      backToChats: 'Voltar às conversas',
+      tapToOpenChat: 'Clique para abrir o chat',
+      emptyCanvasTitle: 'Selecione uma conversa ou busque um usuário ao lado',
+      attachPhoto: 'Foto',
+      attachVideo: 'Vídeo',
+      attachPdf: 'PDF',
+      removeAttachment: 'Remover anexo',
+      uploadingAttachment: 'Enviando arquivo…',
+      loadingAttachment: 'Carregando anexo…',
+      retryAttachment: 'Tentar carregar novamente',
+      openFile: 'Abrir',
+      downloadPdf: 'Abrir PDF',
+      invalidFileType: 'Formato não suportado. Permitidos: JPG/PNG/WebP, PDF e vídeos MP4/WebM/MOV.',
+      fileTooLarge: 'O arquivo excede o limite de 50 MB (Foto, PDF e Vídeo).',
+      emptyFileError: 'O arquivo selecionado está vazio.',
+      unsafeFileNameError: 'Renomeie o arquivo usando apenas letras, números, pontos ou traços.',
+      deleteMessage: 'Apagar mensagem',
+      deleteConfirmTitle: 'Apagar mensagem?',
+      deleteConfirmHint: 'Escolha se deseja apagar esta mensagem apenas para você ou para todos na conversa.',
+      deleteForEveryone: 'Apagar para todos',
+      deleteForMe: 'Apagar para mim',
+      deletedByMe: 'Você apagou esta mensagem',
+      deletedForEveryone: 'Esta mensagem foi apagada',
     },
     admin: {
       title: 'Administração da Plataforma',
@@ -711,6 +1730,99 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationBundle> = {
       empty: 'Nenhuma notificação no momento.',
       settingsTitle: 'Notificações Push',
       settingsDesc: 'Receba alertas em tempo real sobre novos treinos atribuídos, mensagens e registros dos alunos.',
+    },
+    nutrition: {
+      title: 'Nutrição e Macronutrientes',
+      subtitle: 'Acompanhe calorias e macros diários alinhados aos seus dias de treino e descanso.',
+      dateLabel: 'Data',
+      trainingDayBadge: 'Dia de Treino',
+      restDayBadge: 'Dia de Descanso',
+      trainingDayHint: 'Treino agendado para hoje — meta calórica e de carboidratos ajustada automaticamente.',
+      restDayHint: 'Sem treino agendado — meta base de recuperação ativa.',
+      caloriesLabel: 'Calorias',
+      proteinLabel: 'Proteína',
+      carbsLabel: 'Carboidratos',
+      fatLabel: 'Gordura',
+      remainingLabel: 'Restante',
+      overLabel: 'Acima da meta',
+      macroSplitTitle: 'Distribuição Energética',
+      trendChartTitle: '7 Dias: Ingestão Calórica vs. Meta do Plano',
+      actualCalories: 'Registrado (kcal)',
+      targetCaloriesLine: 'Meta Diária (kcal)',
+      addMealTitle: 'Registrar Refeição',
+      quickTemplatesLabel: 'Modelos Rápidos',
+      mealTypeLabel: 'Refeição',
+      foodNameLabel: 'Alimento / Prato',
+      foodNamePlaceholder: 'ex.: Frango grelhado, arroz e brócolis',
+      autoCalcKcal: 'Calcular kcal pelos macros (4-4-9)',
+      notesLabel: 'Observação (opcional)',
+      notesPlaceholder: 'ex.: 60 min antes do treino',
+      addMealBtn: 'Salvar Refeição',
+      mealsLogTitle: 'Diário Alimentar',
+      emptyDay: 'Nenhuma refeição registrada para esta data ainda.',
+      targetsTitle: 'Metas Diárias e Ajuste de Treino',
+      editTargetsBtn: 'Ajustar Metas',
+      baseCaloriesLabel: 'Calorias Base (Descanso)',
+      trainingBonusLabel: 'Bônus Dia de Treino (kcal)',
+      saveTargetsBtn: 'Salvar Metas',
+      athleteSelectorLabel: 'Selecionar Aluno',
+      noAthleteSelected: 'Selecione um aluno para acompanhar os registros nutricionais.',
+      statusLabels: {
+        empty: 'Sem registros',
+        under_target: 'Abaixo da meta',
+        on_track: 'Dentro da meta',
+        over_target: 'Acima da meta',
+      },
+      mealTypes: {
+        breakfast: 'Café da Manhã',
+        lunch: 'Almoço',
+        dinner: 'Jantar',
+        snack: 'Lanche',
+        pre_post_workout: 'Pré / Pós-Treino',
+      },
+      waterTargetLabel: 'Meta de Água (ml)',
+      hydration: {
+        title: 'Hidratação e Consumo de Água',
+        subtitle: 'Controle diário de água com ajuste para dias de treino e resumo semanal.',
+        dailyTargetLabel: 'Meta Diária',
+        trainingBonusNote: '+500 ml bônus de dia de treino ativo',
+        remainingLabel: 'Restante',
+        goalMetLabel: 'Meta diária atingida',
+        customAmountLabel: 'Quantidade (ml)',
+        customNotePlaceholder: 'Obs. (opcional, ex.: eletrólitos)',
+        addBtn: 'Registrar',
+        todayEntriesTitle: 'Registros do Dia',
+        emptyDay: 'Nenhum registro de água para esta data ainda.',
+        weeklySummaryTitle: 'Resumo Semanal (7 Dias)',
+        weeklyAverageLabel: 'Média / Dia',
+        weeklyTotalLabel: 'Total Semanal',
+        goalDaysLabel: 'Dias na Meta',
+        daysUnit: 'dias',
+      },
+    },
+    calendar: {
+      subtitle: 'Visão mensal de todas as sessões de treino agendadas e concluídas.',
+      suggestFrequencyBtn: 'Sugerir Frequência com IA',
+      analyzingBtn: 'Analisando dados…',
+      athleteSelectorLabel: 'Aluno para análise',
+      noAthleteAvailable: 'Nenhum aluno vinculado disponível para análise.',
+      resultTitle: 'Recomendação de Frequência por IA',
+      recommendedPerWeek: 'Recomendado por semana',
+      perWeekShort: 'semana',
+      recommendedDaysLabel: 'Dias ideais de treino',
+      confidenceLabel: 'Confiança',
+      confidenceLevels: {
+        high: 'Alta',
+        medium: 'Média',
+        low: 'Baixa',
+      },
+      observedFreqLabel: 'Frequência atual (28d)',
+      completionRateLabel: 'Taxa de conclusão',
+      loggedSessionsLabel: 'Dias registrados',
+      volumeTrendLabel: 'Tendência de volume',
+      recoveryLabel: 'Orientação de recuperação',
+      focusLabel: 'Distribuição semanal sugerida',
+      refreshBtn: 'Recalcular',
     },
   },
 };

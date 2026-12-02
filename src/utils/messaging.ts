@@ -1,0 +1,443 @@
+import type {
+  AppLanguage,
+  ChatAttachmentKind,
+  ChatMessage,
+  Conversation,
+  UserDirectoryEntry,
+} from '../types/fitness';
+import {
+  ALLOWED_DOCUMENT_MIME_TYPES,
+  ALLOWED_IMAGE_MIME_TYPES,
+  ALLOWED_VIDEO_MIME_TYPES,
+  resolveAttachmentMimeType,
+  sanitizeStorageFileName,
+  validateStorageUpload,
+} from './storageSecurity';
+
+const AVATAR_COLORS = [
+  'bg-emerald-600',
+  'bg-sky-600',
+  'bg-indigo-600',
+  'bg-amber-600',
+  'bg-teal-600',
+  'bg-rose-600',
+  'bg-violet-600',
+  'bg-cyan-700',
+] as const;
+
+export function getInitials(name: string): string {
+  const parts = name
+    .trim()
+    .split(/\s+/)
+    .filter((p) => p.length > 0);
+  if (parts.length === 0) return 'FW';
+  if (parts.length === 1) {
+    return parts[0].slice(0, 2).toUpperCase();
+  }
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
+export function getAvatarColorClass(uid: string): string {
+  let hash = 0;
+  for (let i = 0; i < uid.length; i += 1) {
+    hash = (hash * 31 + uid.charCodeAt(i)) >>> 0;
+  }
+  return AVATAR_COLORS[hash % AVATAR_COLORS.length];
+}
+
+function isSameCalendarDay(a: Date, b: Date): boolean {
+  return (
+    a.getFullYear() === b.getFullYear() &&
+    a.getMonth() === b.getMonth() &&
+    a.getDate() === b.getDate()
+  );
+}
+
+function getLocale(language: AppLanguage): string {
+  if (language === 'pt') return 'pt-BR';
+  if (language === 'en') return 'en-US';
+  return 'de-DE';
+}
+
+export function formatChatListTime(
+  iso: string,
+  language: AppLanguage,
+  now: Date = new Date()
+): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+
+  const locale = getLocale(language);
+  if (isSameCalendarDay(date, now)) {
+    return date.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
+  }
+
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  if (isSameCalendarDay(date, yesterday)) {
+    if (language === 'pt') return 'Ontem';
+    if (language === 'en') return 'Yesterday';
+    return 'Gestern';
+  }
+
+  const diffDays = Math.floor((now.getTime() - date.getTime()) / (1000 * 60 * 60 * 24));
+  if (diffDays >= 0 && diffDays < 7) {
+    return date.toLocaleDateString(locale, { weekday: 'short' });
+  }
+
+  return date.toLocaleDateString(locale, { day: '2-digit', month: '2-digit' });
+}
+
+export function formatChatDayLabel(
+  iso: string,
+  language: AppLanguage,
+  now: Date = new Date()
+): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+
+  if (isSameCalendarDay(date, now)) {
+    if (language === 'pt') return 'Hoje';
+    if (language === 'en') return 'Today';
+    return 'Heute';
+  }
+
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  if (isSameCalendarDay(date, yesterday)) {
+    if (language === 'pt') return 'Ontem';
+    if (language === 'en') return 'Yesterday';
+    return 'Gestern';
+  }
+
+  return date.toLocaleDateString(getLocale(language), {
+    day: '2-digit',
+    month: 'long',
+    year: date.getFullYear() !== now.getFullYear() ? 'numeric' : undefined,
+  });
+}
+
+export function getCalendarDayKey(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export interface SidebarFilterResult {
+  matchingConversations: Conversation[];
+  discoverableUsers: UserDirectoryEntry[];
+}
+
+export function filterConversationsAndContacts(params: {
+  currentUid: string;
+  conversations: Conversation[];
+  directory: UserDirectoryEntry[];
+  extraResolvedUser?: UserDirectoryEntry | null;
+  searchTerm: string;
+}): SidebarFilterResult {
+  const term = params.searchTerm.trim().toLowerCase();
+
+  const peerIdsWithConv = new Set<string>();
+  const usernameByUid = new Map<string, string>();
+  for (const entry of params.directory) {
+    usernameByUid.set(entry.uid, entry.usernameLower || entry.username.toLowerCase());
+  }
+
+  const matchingConversations = params.conversations.filter((conv) => {
+    const isA = conv.userAId === params.currentUid;
+    const peerId = isA ? conv.userBId : conv.userAId;
+    const peerName = (isA ? conv.userBName : conv.userAName).toLowerCase();
+    const peerUsername = usernameByUid.get(peerId) ?? '';
+    const lastMsg = (conv.lastMessage ?? '').toLowerCase();
+    peerIdsWithConv.add(peerId);
+
+    if (!term) return true;
+    return (
+      peerName.includes(term) ||
+      peerUsername.includes(term) ||
+      lastMsg.includes(term)
+    );
+  });
+
+  const combinedDirectory: UserDirectoryEntry[] = [...params.directory];
+  if (
+    params.extraResolvedUser &&
+    params.extraResolvedUser.uid !== params.currentUid &&
+    !combinedDirectory.some((u) => u.uid === params.extraResolvedUser!.uid)
+  ) {
+    combinedDirectory.unshift(params.extraResolvedUser);
+  }
+
+  const discoverableUsers = combinedDirectory.filter((user) => {
+    if (user.uid === params.currentUid || user.status !== 'active') return false;
+    if (peerIdsWithConv.has(user.uid)) return false;
+
+    if (!term) return true;
+    return (
+      user.displayName.toLowerCase().includes(term) ||
+      user.username.toLowerCase().includes(term) ||
+      (user.specialtyOrGoal ?? '').toLowerCase().includes(term) ||
+      (params.extraResolvedUser?.uid === user.uid)
+    );
+  });
+
+  discoverableUsers.sort((a, b) => a.displayName.localeCompare(b.displayName, 'de'));
+
+  return {
+    matchingConversations,
+    discoverableUsers,
+  };
+}
+
+export interface MessageGroupItem {
+  message: ChatMessage;
+  isFirstInGroup: boolean;
+  isLastInGroup: boolean;
+  showDayDivider: boolean;
+  dayLabel: string;
+}
+
+export function buildMessageRenderList(
+  messages: ChatMessage[],
+  language: AppLanguage,
+  now: Date = new Date()
+): MessageGroupItem[] {
+  return messages.map((msg, idx) => {
+    const prev = idx > 0 ? messages[idx - 1] : null;
+    const next = idx < messages.length - 1 ? messages[idx + 1] : null;
+    const currentDay = getCalendarDayKey(msg.createdAt);
+    const prevDay = prev ? getCalendarDayKey(prev.createdAt) : null;
+    const nextDay = next ? getCalendarDayKey(next.createdAt) : null;
+
+    const showDayDivider = currentDay !== prevDay;
+    const isFirstInGroup = showDayDivider || !prev || prev.senderId !== msg.senderId;
+    const isLastInGroup = !next || nextDay !== currentDay || next.senderId !== msg.senderId;
+
+    return {
+      message: msg,
+      isFirstInGroup,
+      isLastInGroup,
+      showDayDivider,
+      dayLabel: formatChatDayLabel(msg.createdAt, language, now),
+    };
+  });
+}
+
+export type ChatMediaValidationResult =
+  | {
+      ok: true;
+      kind: ChatAttachmentKind;
+      mimeType: string;
+      safeFileName: string;
+      sizeBytes: number;
+    }
+  | {
+      ok: false;
+      errorCode: 'empty' | 'unsafe_name' | 'invalid_type' | 'too_large';
+    };
+
+export function validateChatMediaFile(
+  file: { name: string; type: string; size: number },
+  expectedKind?: ChatAttachmentKind
+): ChatMediaValidationResult {
+  if (!Number.isFinite(file.size) || file.size <= 0) {
+    return { ok: false, errorCode: 'empty' };
+  }
+
+  const safeFileName = sanitizeStorageFileName(file.name);
+  if (!safeFileName) {
+    return { ok: false, errorCode: 'unsafe_name' };
+  }
+
+  const mimeType = resolveAttachmentMimeType(safeFileName, file.type || '');
+  if (!mimeType) {
+    return { ok: false, errorCode: 'invalid_type' };
+  }
+
+  let kind: ChatAttachmentKind | null = null;
+  if ((ALLOWED_IMAGE_MIME_TYPES as readonly string[]).includes(mimeType)) {
+    kind = 'image';
+  } else if ((ALLOWED_DOCUMENT_MIME_TYPES as readonly string[]).includes(mimeType)) {
+    kind = 'pdf';
+  } else if ((ALLOWED_VIDEO_MIME_TYPES as readonly string[]).includes(mimeType)) {
+    kind = 'video';
+  }
+
+  if (!kind || (expectedKind && kind !== expectedKind)) {
+    return { ok: false, errorCode: 'invalid_type' };
+  }
+
+  const storageCheck = validateStorageUpload({
+    area: 'conversation_attachment',
+    fileName: safeFileName,
+    contentType: mimeType,
+    sizeBytes: file.size,
+  });
+
+  if (!storageCheck.valid) {
+    if (storageCheck.reason?.includes('size')) {
+      return { ok: false, errorCode: 'too_large' };
+    }
+    return { ok: false, errorCode: 'invalid_type' };
+  }
+
+  return {
+    ok: true,
+    kind,
+    mimeType,
+    safeFileName,
+    sizeBytes: Math.round(file.size),
+  };
+}
+
+const CHAT_MEDIA_API_PATH_REGEX =
+  /^\/api\/chat-media\/[a-zA-Z0-9_-]{1,128}\/[a-zA-Z0-9_-]{1,128}\/[a-zA-Z0-9][a-zA-Z0-9._-]{2,127}$/;
+
+export function isValidChatMediaApiUrl(url: string): boolean {
+  if (typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  if (!trimmed || trimmed.length > 1000 || trimmed.includes('..')) return false;
+  return CHAT_MEDIA_API_PATH_REGEX.test(trimmed);
+}
+
+export function isDirectAttachmentUrl(url: string): boolean {
+  if (typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  if (!trimmed || trimmed.length > 1000) return false;
+  if (trimmed.startsWith('blob:')) {
+    return true;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+export function isSafeAttachmentUrl(url: string): boolean {
+  return isDirectAttachmentUrl(url) || isValidChatMediaApiUrl(url);
+}
+
+export function formatFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  const kb = bytes / 1024;
+  if (kb < 1024) return `${Math.round(kb)} KB`;
+  const mb = kb / 1024;
+  return `${mb.toFixed(mb >= 10 ? 0 : 1)} MB`;
+}
+
+export function formatAttachmentPreviewLabel(
+  kind: ChatAttachmentKind,
+  fileName: string,
+  language: AppLanguage
+): string {
+  const labels: Record<AppLanguage, Record<ChatAttachmentKind, string>> = {
+    pt: { image: 'Foto', pdf: 'PDF', video: 'Vídeo' },
+    en: { image: 'Photo', pdf: 'PDF', video: 'Video' },
+    de: { image: 'Foto', pdf: 'PDF', video: 'Video' },
+  };
+  const tag = labels[language][kind];
+  const cleanName = fileName.trim().slice(0, 140);
+  return `[${tag}] ${cleanName}`.slice(0, 400);
+}
+
+export function formatDeletedMessagePreview(language: AppLanguage): string {
+  if (language === 'pt') return 'Mensagem apagada';
+  if (language === 'en') return 'This message was deleted';
+  return 'Diese Nachricht wurde gelöscht';
+}
+
+export function formatMessagePreviewText(
+  message: Pick<ChatMessage, 'text' | 'attachment' | 'deletedForEveryone'>,
+  language: AppLanguage
+): string {
+  if (message.deletedForEveryone) {
+    return formatDeletedMessagePreview(language);
+  }
+  const cleanText = message.text.trim();
+  if (cleanText) {
+    return cleanText.slice(0, 400);
+  }
+  if (message.attachment) {
+    return formatAttachmentPreviewLabel(
+      message.attachment.kind,
+      message.attachment.fileName,
+      language
+    );
+  }
+  return '';
+}
+
+export function canDeleteMessageForEveryone(
+  message: Pick<ChatMessage, 'senderId' | 'deletedForEveryone'>,
+  currentUid: string
+): boolean {
+  if (!currentUid) return false;
+  return message.senderId === currentUid && !message.deletedForEveryone;
+}
+
+export function filterVisibleMessages(
+  messages: ChatMessage[],
+  currentUid: string
+): ChatMessage[] {
+  if (!currentUid) return messages;
+  return messages.filter(
+    (msg) => !Array.isArray(msg.deletedForUsers) || !msg.deletedForUsers.includes(currentUid)
+  );
+}
+
+export const CHAT_MEDIA_CHUNK_BYTES = 650_000;
+
+export function uint8ArrayToBase64(bytes: Uint8Array): string {
+  if (typeof Buffer !== 'undefined') {
+    return Buffer.from(bytes).toString('base64');
+  }
+  const CHUNK = 0x8000;
+  const parts: string[] = [];
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    parts.push(String.fromCharCode(...bytes.subarray(i, i + CHUNK)));
+  }
+  return btoa(parts.join(''));
+}
+
+export function base64ToUint8Array(base64: string): Uint8Array {
+  if (typeof Buffer !== 'undefined') {
+    const buf = Buffer.from(base64, 'base64');
+    return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+  }
+  const binary = atob(base64);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    out[i] = binary.charCodeAt(i);
+  }
+  return out;
+}
+
+export function splitBytesIntoBase64Chunks(
+  bytes: Uint8Array,
+  chunkSize: number = CHAT_MEDIA_CHUNK_BYTES
+): string[] {
+  if (bytes.length === 0) return [];
+  const chunks: string[] = [];
+  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+    chunks.push(uint8ArrayToBase64(bytes.subarray(offset, offset + chunkSize)));
+  }
+  return chunks;
+}
+
+export function reassembleBase64Chunks(chunks: string[]): Uint8Array {
+  const decodedParts = chunks.map((c) => base64ToUint8Array(c));
+  const totalLen = decodedParts.reduce((sum, part) => sum + part.length, 0);
+  const result = new Uint8Array(totalLen);
+  let offset = 0;
+  for (const part of decodedParts) {
+    result.set(part, offset);
+    offset += part.length;
+  }
+  return result;
+}

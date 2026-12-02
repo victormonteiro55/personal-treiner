@@ -17,13 +17,15 @@ import { ClientsManager } from './components/ClientsManager';
 import { MessagesView } from './components/MessagesView';
 import { AdminConsole } from './components/AdminConsole';
 import { ProfileSettingsView } from './components/ProfileSettingsView';
+import { NutritionView } from './components/NutritionView';
+import { WorkoutTemplatesView } from './components/WorkoutTemplatesView';
 
 const AppContent: React.FC = () => {
-  const { authReady, profile, activeView, t } = useApp();
+  const { authReady, profile, firebaseUser, activeView, t } = useApp();
 
   if (!authReady) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center text-sm text-slate-500">
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center text-sm text-slate-500 dark:text-slate-400">
         {t.common.loading}
       </div>
     );
@@ -33,28 +35,42 @@ const AppContent: React.FC = () => {
     return <AuthScreen />;
   }
 
+  const isAdmin =
+    profile.role === 'admin' ||
+    (firebaseUser?.email === 'victormonteiroloster@gmail.com' &&
+      Boolean(firebaseUser?.emailVerified));
+  const isTrainerOrAdmin = profile.role === 'trainer' || isAdmin;
+
+  const renderOverview = () => {
+    if (profile.role === 'athlete' && !isAdmin) return <AthleteDashboard />;
+    if (isAdmin && profile.role === 'admin') return <AdminConsole />;
+    return <TrainerDashboard />;
+  };
+
   const renderView = () => {
     switch (activeView) {
       case 'overview':
-        if (profile.role === 'athlete') return <AthleteDashboard />;
-        if (profile.role === 'admin') return <AdminConsole />;
-        return <TrainerDashboard />;
+        return renderOverview();
       case 'workouts':
         return <WorkoutBuilder />;
+      case 'templates':
+        return isTrainerOrAdmin ? <WorkoutTemplatesView /> : renderOverview();
       case 'library':
         return <ExerciseLibraryView />;
+      case 'nutrition':
+        return <NutritionView />;
       case 'calendar':
         return <CalendarView />;
       case 'clients':
-        return <ClientsManager />;
+        return isTrainerOrAdmin ? <ClientsManager /> : renderOverview();
       case 'messages':
         return <MessagesView />;
       case 'admin':
-        return <AdminConsole />;
+        return isAdmin ? <AdminConsole /> : renderOverview();
       case 'profile':
         return <ProfileSettingsView />;
       default:
-        return <TrainerDashboard />;
+        return renderOverview();
     }
   };
 

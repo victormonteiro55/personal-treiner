@@ -2,12 +2,46 @@ import { initializeApp } from 'firebase/app';
 import { getAuth } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
+import { extractErrorMessageText, isFirestoreQuotaError } from '../utils/firestoreErrors';
 
 const app = initializeApp(firebaseConfig);
 
 // CRITICAL: Pass firebaseConfig.firestoreDatabaseId for Enterprise/named database routing
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
+
+let quotaExceededActive = false;
+const quotaListeners = new Set<(exceeded: boolean) => void>();
+
+export function isQuotaExceededActive(): boolean {
+  return quotaExceededActive;
+}
+
+export function clearQuotaExceededFlag(): void {
+  if (!quotaExceededActive) return;
+  quotaExceededActive = false;
+  for (const listener of quotaListeners) {
+    listener(false);
+  }
+}
+
+export function markQuotaExceededIfApplicable(error: unknown): boolean {
+  if (!isFirestoreQuotaError(error)) return false;
+  if (!quotaExceededActive) {
+    quotaExceededActive = true;
+    for (const listener of quotaListeners) {
+      listener(true);
+    }
+  }
+  return true;
+}
+
+export function subscribeQuotaExceeded(listener: (exceeded: boolean) => void): () => void {
+  quotaListeners.add(listener);
+  return () => {
+    quotaListeners.delete(listener);
+  };
+}
 
 export enum OperationType {
   CREATE = 'create',
@@ -40,8 +74,10 @@ export function handleFirestoreError(
   operationType: OperationType,
   path: string | null
 ): never {
+  markQuotaExceededIfApplicable(error);
+
   const errInfo: FirestoreErrorInfo = {
-    error: error instanceof Error ? error.message : String(error),
+    error: extractErrorMessageText(error) || (error instanceof Error ? error.message : String(error)),
     authInfo: {
       userId: auth.currentUser?.uid,
       email: auth.currentUser?.email,
@@ -65,10 +101,14 @@ export async function testFirestoreConnection(): Promise<void> {
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
+    markQuotaExceededIfApplicable(error);
     if (error instanceof Error && error.message.includes('the client is offline')) {
       console.error('Firebase connection check failed: client is offline. Verify firebase-applet-config.json.');
     }
   }
 }
 
-testFirestoreConnection();
+if (typeof window !== 'undefined') {
+  void testFirestoreConnection();
+}
+
