@@ -2,23 +2,23 @@ import express from 'express';
 import crypto from 'crypto';
 import fs from 'fs';
 import http from 'http';
+import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
-import { createServer as createViteServer } from 'vite';
 import {
   extractBearerToken,
   isConversationParticipant,
   parseSingleByteRange,
   prepareValidatedChatUpload,
   resolveConfinedChatMediaPath,
-} from './src/utils/chatMediaServer';
+} from './src/utils/chatMediaServer.ts';
 import {
   parseAiFrequencySuggestion,
   validateFrequencyRequestPayload,
-} from './src/utils/frequencyAnalytics';
-import { resolveAttachmentMimeType } from './src/utils/storageSecurity';
+} from './src/utils/frequencyAnalytics.ts';
+import { resolveAttachmentMimeType } from './src/utils/storageSecurity.ts';
 
 dotenv.config();
 
@@ -27,7 +27,26 @@ const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
 const isProduction = process.env.NODE_ENV === 'production';
-const CHAT_MEDIA_ROOT = path.resolve(__dirname, '.data', 'chat-media');
+const DEFAULT_CHAT_MEDIA_ROOT = path.resolve(__dirname, '.data', 'chat-media');
+
+async function ensureWritableChatMediaRoot(): Promise<string> {
+  const candidates = [
+    process.env.CHAT_MEDIA_DIR?.trim() ? path.resolve(process.env.CHAT_MEDIA_DIR.trim()) : null,
+    DEFAULT_CHAT_MEDIA_ROOT,
+    path.resolve(os.tmpdir(), 'formwerk-chat-media'),
+  ].filter((v): v is string => Boolean(v));
+
+  for (const dir of candidates) {
+    try {
+      await fs.promises.mkdir(dir, { recursive: true });
+      await fs.promises.access(dir, fs.constants.W_OK);
+      return dir;
+    } catch {
+      // Try next writable fallback directory
+    }
+  }
+  return path.resolve(os.tmpdir(), 'formwerk-chat-media');
+}
 
 interface FirebaseWebConfig {
   apiKey?: string;
@@ -218,7 +237,7 @@ async function startServer() {
   const httpServer = http.createServer(app);
   const firebaseConfig = readFirebaseConfig();
 
-  await fs.promises.mkdir(CHAT_MEDIA_ROOT, { recursive: true });
+  const chatMediaRoot = await ensureWritableChatMediaRoot();
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, service: 'formwerk-server' });
@@ -255,7 +274,7 @@ async function startServer() {
       }
 
       const targetPath = resolveConfinedChatMediaPath(
-        CHAT_MEDIA_ROOT,
+        chatMediaRoot,
         req.params.conversationId,
         authUser.uid,
         prepared.storedFileName
@@ -326,7 +345,7 @@ async function startServer() {
     }
 
     const targetPath = resolveConfinedChatMediaPath(
-      CHAT_MEDIA_ROOT,
+      chatMediaRoot,
       conversationId,
       senderId,
       fileName
@@ -398,7 +417,7 @@ async function startServer() {
     }
 
     const targetPath = resolveConfinedChatMediaPath(
-      CHAT_MEDIA_ROOT,
+      chatMediaRoot,
       conversationId,
       senderId,
       fileName
@@ -528,6 +547,7 @@ async function startServer() {
   });
 
   if (!isProduction) {
+    const { createServer: createViteServer } = await import('vite');
     const hmrDisabled = process.env.DISABLE_HMR === 'true';
     const vite = await createViteServer({
       server: {

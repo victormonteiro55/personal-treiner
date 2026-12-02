@@ -4,7 +4,7 @@ import type {
   ChatMessage,
   Conversation,
   UserDirectoryEntry,
-} from '../types/fitness';
+} from '../types/fitness.ts';
 import {
   ALLOWED_DOCUMENT_MIME_TYPES,
   ALLOWED_IMAGE_MIME_TYPES,
@@ -12,7 +12,7 @@ import {
   resolveAttachmentMimeType,
   sanitizeStorageFileName,
   validateStorageUpload,
-} from './storageSecurity';
+} from './storageSecurity.ts';
 
 const AVATAR_COLORS = [
   'bg-emerald-600',

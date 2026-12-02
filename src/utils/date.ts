@@ -1,4 +1,4 @@
-import type { AppLanguage } from '../types/fitness';
+import type { AppLanguage } from '../types/fitness.ts';
 
 /**
  * Formats a Date into local YYYY-MM-DD (avoiding UTC midnight shift bugs).

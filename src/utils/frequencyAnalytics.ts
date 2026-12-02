@@ -1,6 +1,6 @@
-import type { AppLanguage, WorkoutLog, WorkoutPlan } from '../types/fitness';
-import { estimateOneRepMaxKg } from './analytics';
-import { getLocalIsoDate } from './date';
+import type { AppLanguage, WorkoutLog, WorkoutPlan } from '../types/fitness.ts';
+import { estimateOneRepMaxKg } from './analytics.ts';
+import { getLocalIsoDate } from './date.ts';
 
 export type FrequencyConfidence = 'high' | 'medium' | 'low';
 

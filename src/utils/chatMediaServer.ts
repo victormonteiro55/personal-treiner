@@ -1,12 +1,12 @@
 import path from 'path';
-import type { ChatAttachmentKind } from '../types/fitness';
-import { validateChatMediaFile } from './messaging';
+import type { ChatAttachmentKind } from '../types/fitness.ts';
+import { validateChatMediaFile } from './messaging.ts';
 import {
   buildUniqueChatStorageFileName,
   isValidStorageId,
   resolveAttachmentMimeType,
   sanitizeStorageFileName,
-} from './storageSecurity';
+} from './storageSecurity.ts';
 
 const BEARER_TOKEN_REGEX = /^Bearer\s+([A-Za-z0-9_-]{20,8192}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/;
 

@@ -7,8 +7,8 @@ import type {
   WorkoutExercise,
   WorkoutLog,
   WorkoutPlan,
-} from '../types/fitness';
-import { getIntlLocale, getLocalIsoDate } from './date';
+} from '../types/fitness.ts';
+import { getIntlLocale, getLocalIsoDate } from './date.ts';
 
 export interface WeeklyVolumePoint {
   label: string;
