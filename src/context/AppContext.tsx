@@ -2068,14 +2068,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         : '';
 
     await sendConversationMessage(conv, profile, clean, attachment);
-    await emitNotification({
-      recipientId,
-      type: 'message_received',
-      title: `Neue Nachricht von ${profile.displayName}`,
-      body: notificationBody,
-      targetView: 'messages',
-      referenceId: conv.id,
-    });
+    try {
+      await emitNotification({
+        recipientId,
+        type: 'message_received',
+        title: `Neue Nachricht von ${profile.displayName}`.slice(0, 120),
+        body: notificationBody.length >= 2 ? notificationBody : '[Nachricht]',
+        targetView: 'messages',
+        referenceId: conv.id,
+      });
+    } catch {
+      // Secondary notification failure must not report a successfully sent message as failed
+    }
   };
 
   const deleteMessage: AppContextValue['deleteMessage'] = async (messageId, mode) => {

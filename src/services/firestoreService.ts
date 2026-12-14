@@ -65,12 +65,16 @@ import type {
 } from '../types/fitness';
 import { computeTrainingSessionVolume } from '../utils/analytics';
 import {
+  CHAT_MEDIA_CHUNK_BYTES,
+  buildChatMediaId,
   formatAttachmentPreviewLabel,
   formatDeletedMessagePreview,
   isDirectAttachmentUrl,
   isSafeAttachmentUrl,
   isValidChatMediaApiUrl,
   reassembleBase64Chunks,
+  shouldFallbackToFirestoreMediaChunks,
+  splitBytesIntoBase64Chunks,
   validateChatMediaFile,
 } from '../utils/messaging';
 import {
@@ -1167,6 +1171,81 @@ async function optimizeImageFileForQuota(
   }
 }
 
+let apiChatMediaEndpointAvailable: boolean | null = null;
+
+async function uploadChatAttachmentToFirestoreChunks(params: {
+  conversationId: string;
+  senderId: string;
+  recipientId: string;
+  kind: ChatAttachmentKind;
+  fileName: string;
+  mimeType: string;
+  bytes: Uint8Array;
+  onProgress?: (pct: number) => void;
+}): Promise<ChatAttachment> {
+  const chunks = splitBytesIntoBase64Chunks(params.bytes, CHAT_MEDIA_CHUNK_BYTES);
+  if (chunks.length === 0) {
+    throw new Error('Invalid chat attachment (empty).');
+  }
+  if (chunks.length > MAX_FIRESTORE_MEDIA_CHUNKS) {
+    throw new Error('Invalid chat attachment (too_large).');
+  }
+
+  const mediaId = buildChatMediaId();
+  const totalChunks = chunks.length;
+  const cleanFileName = params.fileName.slice(0, 140);
+  const batchSize = 4;
+
+  params.onProgress?.(10);
+
+  try {
+    for (let start = 0; start < totalChunks; start += batchSize) {
+      const end = Math.min(totalChunks, start + batchSize);
+      const writes: Promise<void>[] = [];
+      for (let idx = start; idx < end; idx += 1) {
+        const chunkId = `${mediaId}_${idx}`;
+        const chunkRef = doc(db, 'conversations', params.conversationId, 'mediaChunks', chunkId);
+        assertQuotaAvailable(
+          OperationType.CREATE,
+          `conversations/${params.conversationId}/mediaChunks/${chunkId}`
+        );
+        writes.push(
+          setDoc(chunkRef, {
+            mediaId,
+            conversationId: params.conversationId,
+            senderId: params.senderId,
+            recipientId: params.recipientId,
+            chunkIndex: idx,
+            totalChunks,
+            mimeType: params.mimeType,
+            data: chunks[idx],
+            createdAt: serverTimestamp(),
+          })
+        );
+      }
+      await Promise.all(writes);
+      const pct = Math.min(99, Math.max(15, Math.round((end / totalChunks) * 99)));
+      params.onProgress?.(pct);
+    }
+  } catch (err) {
+    handleFirestoreError(
+      err,
+      OperationType.CREATE,
+      `conversations/${params.conversationId}/mediaChunks/${mediaId}_0`
+    );
+  }
+
+  params.onProgress?.(100);
+  return {
+    kind: params.kind,
+    mediaId,
+    chunkCount: totalChunks,
+    fileName: cleanFileName,
+    mimeType: params.mimeType,
+    sizeBytes: params.bytes.byteLength,
+  };
+}
+
 export async function uploadChatAttachment(params: {
   conversationId: string;
   senderId: string;
@@ -1202,6 +1281,34 @@ export async function uploadChatAttachment(params: {
   }
 
   const payloadBuffer = await effectiveFile.arrayBuffer();
+  const payloadBytes = new Uint8Array(payloadBuffer);
+
+  if (apiChatMediaEndpointAvailable === false) {
+    return uploadChatAttachmentToFirestoreChunks({
+      conversationId: params.conversationId,
+      senderId: params.senderId,
+      recipientId: params.recipientId,
+      kind: validation.kind,
+      fileName: effectiveName,
+      mimeType: effectiveMime,
+      bytes: payloadBytes,
+      onProgress: params.onProgress,
+    });
+  }
+
+  const fallbackToChunks = () => {
+    apiChatMediaEndpointAvailable = false;
+    return uploadChatAttachmentToFirestoreChunks({
+      conversationId: params.conversationId,
+      senderId: params.senderId,
+      recipientId: params.recipientId,
+      kind: validation.kind,
+      fileName: effectiveName,
+      mimeType: effectiveMime,
+      bytes: payloadBytes,
+      onProgress: params.onProgress,
+    });
+  };
 
   return await new Promise<ChatAttachment>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
@@ -1219,9 +1326,17 @@ export async function uploadChatAttachment(params: {
     };
 
     xhr.onload = () => {
+      const responseText = xhr.responseText || '';
+      const contentTypeHeader = xhr.getResponseHeader('content-type') || '';
+
+      if (shouldFallbackToFirestoreMediaChunks(xhr.status, contentTypeHeader, responseText)) {
+        void fallbackToChunks().then(resolve, reject);
+        return;
+      }
+
       let parsed: { attachment?: ChatAttachment; code?: string; error?: string } | null = null;
       try {
-        parsed = JSON.parse(xhr.responseText || '{}') as {
+        parsed = JSON.parse(responseText || '{}') as {
           attachment?: ChatAttachment;
           code?: string;
           error?: string;
@@ -1231,6 +1346,7 @@ export async function uploadChatAttachment(params: {
       }
 
       if (xhr.status >= 200 && xhr.status < 300 && parsed?.attachment) {
+        apiChatMediaEndpointAvailable = true;
         params.onProgress?.(100);
         resolve(parsed.attachment);
         return;
@@ -1249,7 +1365,7 @@ export async function uploadChatAttachment(params: {
     };
 
     xhr.onerror = () => {
-      reject(new Error('Failed to upload chat attachment.'));
+      void fallbackToChunks().then(resolve, reject);
     };
 
     xhr.onabort = () => {

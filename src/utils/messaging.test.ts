@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildChatMediaId,
   buildMessageRenderList,
   buildRecordedAudioFileName,
   canDeleteMessageForEveryone,
@@ -21,6 +22,7 @@ import {
   normalizeRecordedAudioMime,
   pickSupportedAudioRecordingMime,
   reassembleBase64Chunks,
+  shouldFallbackToFirestoreMediaChunks,
   splitBytesIntoBase64Chunks,
   validateChatMediaFile,
 } from './messaging';
@@ -448,4 +450,49 @@ test('WhatsApp-style delete helpers enforce delete-for-everyone eligibility, per
   assert.equal(formatDeletedMessagePreview('de'), 'Diese Nachricht wurde gelöscht');
   assert.equal(formatMessagePreviewText(msgs[2], 'pt'), 'Mensagem apagada');
   assert.equal(formatMessagePreviewText(msgs[0], 'pt'), 'Bom dia!');
+});
+
+test('shouldFallbackToFirestoreMediaChunks triggers on static hosts/404/405/HTML fallback and preserves real API errors', () => {
+  // Static host / Cloudflare Workers errors or HTML SPA fallbacks trigger Firestore chunk fallback
+  assert.equal(shouldFallbackToFirestoreMediaChunks(0, '', ''), true);
+  assert.equal(shouldFallbackToFirestoreMediaChunks(404, 'text/html', '<html>Not Found</html>'), true);
+  assert.equal(shouldFallbackToFirestoreMediaChunks(405, 'text/plain', 'Method Not Allowed'), true);
+  assert.equal(
+    shouldFallbackToFirestoreMediaChunks(200, 'text/html; charset=utf-8', '<!doctype html><html></html>'),
+    true
+  );
+  assert.equal(shouldFallbackToFirestoreMediaChunks(502, 'text/plain', 'Bad Gateway'), true);
+
+  // Express API valid response and genuine JSON validation/auth errors do NOT fall back
+  assert.equal(
+    shouldFallbackToFirestoreMediaChunks(
+      201,
+      'application/json',
+      JSON.stringify({ attachment: { kind: 'audio', url: '/api/chat-media/a_b/a/123.weba' } })
+    ),
+    false
+  );
+  assert.equal(
+    shouldFallbackToFirestoreMediaChunks(
+      413,
+      'application/json',
+      JSON.stringify({ code: 'TOO_LARGE', error: 'Too large' })
+    ),
+    false
+  );
+  assert.equal(
+    shouldFallbackToFirestoreMediaChunks(
+      401,
+      'application/json',
+      JSON.stringify({ code: 'UNAUTHORIZED', error: 'Auth required' })
+    ),
+    false
+  );
+
+  const id = buildChatMediaId(1733080000000, 'abc123');
+  assert.match(id, /^[a-zA-Z0-9_-]{4,128}$/);
+  assert.deepEqual(normalizeRecordedAudioMime('video/mp4'), {
+    uploadMimeType: 'audio/mp4',
+    extension: 'm4a',
+  });
 });

@@ -402,7 +402,7 @@ export function normalizeRecordedAudioMime(
   if (clean === 'audio/ogg' || clean === 'application/ogg') {
     return { uploadMimeType: 'audio/ogg', extension: 'ogg' };
   }
-  if (clean === 'audio/mp4' || clean === 'audio/x-m4a' || clean === 'audio/aac') {
+  if (clean === 'audio/mp4' || clean === 'audio/x-m4a' || clean === 'audio/aac' || clean === 'video/mp4') {
     return { uploadMimeType: 'audio/mp4', extension: 'm4a' };
   }
   if (clean === 'audio/mpeg' || clean === 'audio/mp3') {
@@ -552,4 +552,54 @@ export function reassembleBase64Chunks(chunks: string[]): Uint8Array {
     offset += part.length;
   }
   return result;
+}
+
+export function buildChatMediaId(
+  nowMs: number = Date.now(),
+  randomSuffix: string = Math.random().toString(36).slice(2, 8)
+): string {
+  const cleanStamp = Math.max(0, Math.floor(nowMs)).toString(36);
+  const cleanSuffix = randomSuffix.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 16) || 'm0';
+  return `media_${cleanStamp}_${cleanSuffix}`.slice(0, 128);
+}
+
+export function shouldFallbackToFirestoreMediaChunks(
+  status: number,
+  contentTypeHeader: string,
+  responseText: string
+): boolean {
+  if (status === 0 || status === 404 || status === 405 || status === 501 || status === 502 || status === 503 || status === 504) {
+    return true;
+  }
+
+  let parsed: Record<string, unknown> | null = null;
+  const trimmed = (responseText || '').trim();
+  if (trimmed.startsWith('{')) {
+    try {
+      const candidate = JSON.parse(trimmed) as unknown;
+      if (candidate && typeof candidate === 'object' && !Array.isArray(candidate)) {
+        parsed = candidate as Record<string, unknown>;
+      }
+    } catch {
+      parsed = null;
+    }
+  }
+
+  const isJsonHeader = contentTypeHeader.toLowerCase().includes('application/json');
+
+  if (status >= 200 && status < 300) {
+    if (!isJsonHeader && !parsed) {
+      return true;
+    }
+    return !(parsed && typeof parsed.attachment === 'object' && parsed.attachment !== null);
+  }
+
+  if (status === 400 || status === 401 || status === 403 || status === 413) {
+    if (parsed && typeof parsed.code === 'string' && parsed.code.length > 0) {
+      return false;
+    }
+    return true;
+  }
+
+  return status >= 500 || !parsed;
 }

@@ -729,9 +729,16 @@ export const MessagesView: React.FC = () => {
       const format = pickSupportedAudioRecordingMime((mime) => MediaRecorder.isTypeSupported(mime));
       recordingMimeRef.current = format;
 
-      const recorder = format.recorderMimeType
-        ? new MediaRecorder(stream, { mimeType: format.recorderMimeType })
-        : new MediaRecorder(stream);
+      let recorder: MediaRecorder;
+      if (format.recorderMimeType) {
+        try {
+          recorder = new MediaRecorder(stream, { mimeType: format.recorderMimeType });
+        } catch {
+          recorder = new MediaRecorder(stream);
+        }
+      } else {
+        recorder = new MediaRecorder(stream);
+      }
 
       mediaStreamRef.current = stream;
       mediaRecorderRef.current = recorder;
