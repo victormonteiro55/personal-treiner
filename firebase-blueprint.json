@@ -152,7 +152,7 @@
     },
     "ChatMessage": {
       "title": "ChatMessage",
-      "description": "Individual message within a private conversation supporting text, optional photo/PDF/video attachment, and WhatsApp-style deletion metadata.",
+      "description": "Individual message within a private conversation supporting text, optional photo/PDF/video/audio attachment, and WhatsApp-style deletion metadata.",
       "type": "object",
       "properties": {
         "conversationId": { "type": "string", "minLength": 1, "maxLength": 260 },
@@ -160,7 +160,7 @@
         "recipientId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "senderName": { "type": "string", "minLength": 1, "maxLength": 80 },
         "text": { "type": "string", "minLength": 0, "maxLength": 2000 },
-        "attachment": { "type": "object", "description": "Optional photo, PDF, or video attachment metadata backed by authenticated /api/chat-media URLs, Storage URLs, or legacy mediaChunks." },
+        "attachment": { "type": "object", "description": "Optional photo, PDF, video, or voice/audio attachment metadata backed by authenticated /api/chat-media URLs, Storage URLs, or legacy mediaChunks." },
         "deletedForEveryone": { "type": "boolean", "description": "True when the sender deleted this message for all participants (tombstone)." },
         "deletedAt": { "type": "string", "format": "date-time", "description": "Timestamp when the message was deleted for everyone." },
         "deletedForUsers": { "type": "array", "description": "Participant UIDs who hid this message via Delete for Me." },
@@ -179,7 +179,7 @@
         "recipientId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "chunkIndex": { "type": "integer" },
         "totalChunks": { "type": "integer" },
-        "mimeType": { "type": "string", "enum": ["image/jpeg", "image/png", "image/webp", "application/pdf", "video/mp4", "video/webm", "video/quicktime"] },
+        "mimeType": { "type": "string", "enum": ["image/jpeg", "image/png", "image/webp", "application/pdf", "video/mp4", "video/webm", "video/quicktime", "audio/webm", "audio/ogg", "audio/mp4", "audio/mpeg", "audio/wav"] },
         "data": { "type": "string", "minLength": 1, "maxLength": 900000 },
         "createdAt": { "type": "string", "format": "date-time" }
       },
@@ -359,7 +359,7 @@
     },
     "/conversations/{conversationId}/mediaChunks/{chunkId}": {
       "schema": { "$ref": "#/entities/ChatMediaChunk" },
-      "description": "Participant-only chunked base64 payloads for photo, PDF, and video chat attachments."
+      "description": "Participant-only chunked base64 payloads for photo, PDF, video, and audio chat attachments."
     },
     "/activities/{activityId}": {
       "schema": { "$ref": "#/entities/ActivityEvent" },

@@ -2,10 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildMessageRenderList,
+  buildRecordedAudioFileName,
   canDeleteMessageForEveryone,
   filterConversationsAndContacts,
   filterVisibleMessages,
   formatAttachmentPreviewLabel,
+  formatAudioDuration,
   formatChatListTime,
   formatDeletedMessagePreview,
   formatFileSize,
@@ -15,6 +17,9 @@ import {
   isDirectAttachmentUrl,
   isSafeAttachmentUrl,
   isValidChatMediaApiUrl,
+  mapMicrophoneErrorCode,
+  normalizeRecordedAudioMime,
+  pickSupportedAudioRecordingMime,
   reassembleBase64Chunks,
   splitBytesIntoBase64Chunks,
   validateChatMediaFile,
@@ -198,7 +203,27 @@ test('validateChatMediaFile accepts valid photos, PDFs, and videos while rejecti
     assert.equal(video.mimeType, 'video/mp4');
   }
 
-  // Fallback MIME inference when OS provides empty MIME for .mov
+  const audioWebm = validateChatMediaFile(
+    { name: 'nota_voz.webm', type: 'audio/webm;codecs=opus', size: 64_000 },
+    'audio'
+  );
+  assert.equal(audioWebm.ok, true);
+  if (audioWebm.ok) {
+    assert.equal(audioWebm.kind, 'audio');
+    assert.equal(audioWebm.mimeType, 'audio/webm');
+  }
+
+  const audioSafari = validateChatMediaFile(
+    { name: 'audio_20261208_170000.m4a', type: 'audio/mp4', size: 48_000 },
+    'audio'
+  );
+  assert.equal(audioSafari.ok, true);
+  if (audioSafari.ok) {
+    assert.equal(audioSafari.kind, 'audio');
+    assert.equal(audioSafari.mimeType, 'audio/mp4');
+  }
+
+  // Fallback MIME inference when OS provides empty MIME for .mov or .weba/.ogg
   const mov = validateChatMediaFile(
     { name: 'treino.mov', type: '', size: 4_000_000 },
     'video'
@@ -208,9 +233,23 @@ test('validateChatMediaFile accepts valid photos, PDFs, and videos while rejecti
     assert.equal(mov.mimeType, 'video/quicktime');
   }
 
+  const webaEmptyMime = validateChatMediaFile(
+    { name: 'voice_note.weba', type: '', size: 12_000 },
+    'audio'
+  );
+  assert.equal(webaEmptyMime.ok, true);
+  if (webaEmptyMime.ok) {
+    assert.equal(webaEmptyMime.kind, 'audio');
+    assert.equal(webaEmptyMime.mimeType, 'audio/webm');
+  }
+
   // Wrong expectedKind rejected
   assert.deepEqual(
     validateChatMediaFile({ name: 'photo.jpg', type: 'image/jpeg', size: 10_000 }, 'pdf'),
+    { ok: false, errorCode: 'invalid_type' }
+  );
+  assert.deepEqual(
+    validateChatMediaFile({ name: 'clip.webm', type: 'video/webm', size: 10_000 }, 'audio'),
     { ok: false, errorCode: 'invalid_type' }
   );
 
@@ -308,6 +347,31 @@ test('isSafeAttachmentUrl, isDirectAttachmentUrl, isValidChatMediaApiUrl, format
   assert.equal(formatAttachmentPreviewLabel('image', 'foto.jpg', 'pt'), '[Foto] foto.jpg');
   assert.equal(formatAttachmentPreviewLabel('pdf', 'treino.pdf', 'pt'), '[PDF] treino.pdf');
   assert.equal(formatAttachmentPreviewLabel('video', 'agachamento.mp4', 'pt'), '[Vídeo] agachamento.mp4');
+  assert.equal(formatAttachmentPreviewLabel('audio', 'audio_01.weba', 'pt'), '[Áudio] audio_01.weba');
+  assert.equal(formatAttachmentPreviewLabel('audio', 'audio_01.weba', 'en'), '[Audio] audio_01.weba');
+
+  assert.deepEqual(
+    pickSupportedAudioRecordingMime((m) => m === 'audio/mp4'),
+    { recorderMimeType: 'audio/mp4', uploadMimeType: 'audio/mp4', extension: 'm4a' }
+  );
+  assert.deepEqual(
+    pickSupportedAudioRecordingMime((m) => m === 'audio/webm;codecs=opus'),
+    { recorderMimeType: 'audio/webm;codecs=opus', uploadMimeType: 'audio/webm', extension: 'weba' }
+  );
+  assert.deepEqual(normalizeRecordedAudioMime('audio/ogg;codecs=opus'), {
+    uploadMimeType: 'audio/ogg',
+    extension: 'ogg',
+  });
+  assert.equal(
+    buildRecordedAudioFileName('audio/mp4;codecs=mp4a.40.2', Date.UTC(2026, 11, 8, 17, 5, 9)),
+    'audio_20261208_170509.m4a'
+  );
+  assert.equal(formatAudioDuration(0), '0:00');
+  assert.equal(formatAudioDuration(65), '1:05');
+  assert.equal(formatAudioDuration(-3), '0:00');
+  assert.equal(mapMicrophoneErrorCode({ name: 'NotAllowedError' }), 'permission_denied');
+  assert.equal(mapMicrophoneErrorCode({ name: 'NotFoundError' }), 'no_device');
+  assert.equal(mapMicrophoneErrorCode({ name: 'NotSupportedError' }), 'unsupported');
 
   const unique = buildUniqueChatStorageFileName('meu treino.mp4', 1733080000000);
   assert.equal(unique, '1733080000000_meu_treino.mp4');

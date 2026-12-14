@@ -255,19 +255,21 @@ service cloud.firestore {
       return att is map
         && att.keys().hasAll(['kind', 'fileName', 'mimeType', 'sizeBytes'])
         && att.keys().hasOnly(['kind', 'url', 'mediaId', 'chunkCount', 'fileName', 'mimeType', 'sizeBytes', 'storagePath'])
-        && att.kind in ['image', 'pdf', 'video']
+        && att.kind in ['image', 'pdf', 'video', 'audio']
         && att.fileName is string && att.fileName.size() >= 3 && att.fileName.size() <= 140
         && att.mimeType is string
         && (
           (att.kind == 'image' && att.mimeType in ['image/jpeg', 'image/png', 'image/webp'])
           || (att.kind == 'pdf' && att.mimeType == 'application/pdf')
           || (att.kind == 'video' && att.mimeType in ['video/mp4', 'video/webm', 'video/quicktime'])
+          || (att.kind == 'audio' && att.mimeType in ['audio/webm', 'audio/ogg', 'audio/mp4', 'audio/mpeg', 'audio/wav'])
         )
         && att.sizeBytes is int && att.sizeBytes >= 1
         && (
           (att.kind == 'image' && att.sizeBytes <= 52428800)
           || (att.kind == 'pdf' && att.sizeBytes <= 52428800)
           || (att.kind == 'video' && att.sizeBytes <= 52428800)
+          || (att.kind == 'audio' && att.sizeBytes <= 52428800)
         )
         && (
           (
@@ -316,7 +318,7 @@ service cloud.firestore {
         && data.totalChunks is int && data.totalChunks >= 1 && data.totalChunks <= 100
         && data.chunkIndex < data.totalChunks
         && chunkId == data.mediaId + '_' + string(data.chunkIndex)
-        && data.mimeType in ['image/jpeg', 'image/png', 'image/webp', 'application/pdf', 'video/mp4', 'video/webm', 'video/quicktime']
+        && data.mimeType in ['image/jpeg', 'image/png', 'image/webp', 'application/pdf', 'video/mp4', 'video/webm', 'video/quicktime', 'audio/webm', 'audio/ogg', 'audio/mp4', 'audio/mpeg', 'audio/wav']
         && data.data is string && data.data.size() >= 1 && data.data.size() <= 900000
         && data.createdAt is timestamp;
     }

@@ -2,10 +2,12 @@ import React, { createContext, useContext, useEffect, useMemo, useRef, useState 
 import {
   GoogleAuthProvider,
   createUserWithEmailAndPassword,
+  getRedirectResult,
   onAuthStateChanged,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   type User as FirebaseUser,
 } from 'firebase/auth';
@@ -147,6 +149,135 @@ import {
   persistTheme,
   readStoredTheme,
 } from '../utils/theme';
+import {
+  buildSafeGoogleDisplayName,
+  buildSafeGoogleUsername,
+  detectAuthRuntimeContext,
+  extractFirebaseAuthCode,
+  resolveInitialLanguage,
+  shouldFallbackToRedirect,
+} from '../utils/authErrors';
+
+const LANGUAGE_STORAGE_KEY = 'formwerk_language';
+const GOOGLE_PENDING_ROLE_KEY = 'formwerk_google_pending_role';
+const GOOGLE_PENDING_ROLE_TTL_MS = 15 * 60 * 1000;
+const GOOGLE_REDIRECT_PENDING_KEY = 'formwerk_google_redirect_pending';
+const GOOGLE_REDIRECT_PENDING_TTL_MS = 3 * 60 * 1000;
+
+function readStoredLanguage(): AppLanguage {
+  let stored: string | null = null;
+  try {
+    stored = window.localStorage.getItem(LANGUAGE_STORAGE_KEY);
+  } catch {
+    stored = null;
+  }
+  const navLang = typeof navigator !== 'undefined' ? navigator.language : null;
+  return resolveInitialLanguage(stored, navLang);
+}
+
+function persistStoredLanguage(lang: AppLanguage): void {
+  try {
+    window.localStorage.setItem(LANGUAGE_STORAGE_KEY, lang);
+  } catch {
+    // ignore storage errors on restricted mobile browsers
+  }
+}
+
+function markGoogleRedirectPending(): void {
+  const payload = String(Date.now());
+  try {
+    window.sessionStorage.setItem(GOOGLE_REDIRECT_PENDING_KEY, payload);
+  } catch {
+    // ignore
+  }
+  try {
+    window.localStorage.setItem(GOOGLE_REDIRECT_PENDING_KEY, payload);
+  } catch {
+    // ignore
+  }
+}
+
+function clearGoogleRedirectPending(): void {
+  try {
+    window.sessionStorage.removeItem(GOOGLE_REDIRECT_PENDING_KEY);
+  } catch {
+    // ignore
+  }
+  try {
+    window.localStorage.removeItem(GOOGLE_REDIRECT_PENDING_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+function hasPendingGoogleRedirect(): boolean {
+  const checkRaw = (raw: string | null): boolean => {
+    if (!raw) return false;
+    const ts = Number(raw);
+    return Number.isFinite(ts) && Date.now() - ts <= GOOGLE_REDIRECT_PENDING_TTL_MS;
+  };
+  try {
+    if (checkRaw(window.sessionStorage.getItem(GOOGLE_REDIRECT_PENDING_KEY))) return true;
+  } catch {
+    // ignore
+  }
+  try {
+    if (checkRaw(window.localStorage.getItem(GOOGLE_REDIRECT_PENDING_KEY))) return true;
+  } catch {
+    // ignore
+  }
+  return false;
+}
+
+function writePendingGoogleRole(role: 'trainer' | 'athlete'): void {
+  const payload = JSON.stringify({ role, ts: Date.now() });
+  try {
+    window.sessionStorage.setItem(GOOGLE_PENDING_ROLE_KEY, payload);
+  } catch {
+    // ignore sessionStorage restrictions in private/standalone contexts
+  }
+  try {
+    window.localStorage.setItem(GOOGLE_PENDING_ROLE_KEY, payload);
+  } catch {
+    // ignore localStorage restrictions
+  }
+}
+
+function readPendingGoogleRole(consume = true): 'trainer' | 'athlete' {
+  const tryParse = (raw: string | null): 'trainer' | 'athlete' | null => {
+    if (!raw) return null;
+    if (raw === 'trainer' || raw === 'athlete') return raw;
+    try {
+      const parsed = JSON.parse(raw) as { role?: unknown; ts?: unknown };
+      if (
+        typeof parsed.ts === 'number' &&
+        Date.now() - parsed.ts > GOOGLE_PENDING_ROLE_TTL_MS
+      ) {
+        return null;
+      }
+      return parsed.role === 'athlete' ? 'athlete' : parsed.role === 'trainer' ? 'trainer' : null;
+    } catch {
+      return null;
+    }
+  };
+
+  let resolved: 'trainer' | 'athlete' | null = null;
+  try {
+    resolved = tryParse(window.sessionStorage.getItem(GOOGLE_PENDING_ROLE_KEY));
+    if (consume) window.sessionStorage.removeItem(GOOGLE_PENDING_ROLE_KEY);
+  } catch {
+    // ignore
+  }
+  try {
+    if (!resolved) {
+      resolved = tryParse(window.localStorage.getItem(GOOGLE_PENDING_ROLE_KEY));
+    }
+    if (consume) window.localStorage.removeItem(GOOGLE_PENDING_ROLE_KEY);
+  } catch {
+    // ignore
+  }
+  return resolved ?? 'trainer';
+}
 
 export type ActiveView =
   | 'overview'
@@ -162,6 +293,10 @@ export type ActiveView =
 
 interface AppContextValue {
   authReady: boolean;
+  isAuthenticating: boolean;
+  isRedirectPending: boolean;
+  authError: unknown | null;
+  clearAuthError: () => void;
   isPreviewMode: boolean;
   quotaExceeded: boolean;
   dismissQuotaWarning: () => void;
@@ -364,11 +499,24 @@ const AppContext = createContext<AppContextValue | null>(null);
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [authReady, setAuthReady] = useState(false);
+  const [isAuthenticating, setIsAuthenticating] = useState(false);
+  const [isRedirectPending, setIsRedirectPending] = useState<boolean>(() =>
+    hasPendingGoogleRedirect()
+  );
+  const [authError, setAuthError] = useState<unknown | null>(null);
+  const clearAuthError = () => setAuthError(null);
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
-  const [language, setLanguageState] = useState<AppLanguage>('de');
+  const [language, setLanguageState] = useState<AppLanguage>(() => readStoredLanguage());
+  const languageRef = useRef<AppLanguage>(language);
+  useEffect(() => {
+    languageRef.current = language;
+    persistStoredLanguage(language);
+  }, [language]);
   const [theme, setThemeState] = useState<AppTheme>(() => readStoredTheme());
   const [activeView, setActiveView] = useState<ActiveView>('overview');
+  const authFlowInProgressRef = useRef(false);
+  const inFlightGoogleSessionsRef = useRef<Map<string, Promise<UserProfile>>>(new Map());
 
   useEffect(() => {
     applyThemeToDocument(theme);
@@ -464,14 +612,87 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, []);
 
-  // Firebase Auth listener
-  useEffect(() => {
-    let settled = false;
-    const fallbackTimer = window.setTimeout(() => {
-      if (!settled) {
-        setAuthReady(true);
+  const completeGoogleUserSession = async (
+    fbUser: FirebaseUser,
+    defaultRole: 'trainer' | 'athlete'
+  ): Promise<UserProfile> => {
+    const existingTask = inFlightGoogleSessionsRef.current.get(fbUser.uid);
+    if (existingTask) {
+      return existingTask;
+    }
+
+    const task = (async () => {
+      const existing = await getUserProfile(fbUser.uid);
+      if (existing) {
+        if (existing.status === 'blocked') {
+          await signOut(auth);
+          throw new Error('Dieses Konto wurde durch einen Administrator gesperrt.');
+        }
+        setProfile(existing);
+        setLanguageState(existing.language ?? languageRef.current);
+        setActiveView(existing.role === 'admin' ? 'admin' : 'overview');
+        return existing;
       }
-    }, 1200);
+
+      const email = fbUser.email?.trim() || `${fbUser.uid}@google.user`;
+      const created = await createUserProfileAndDirectory({
+        uid: fbUser.uid,
+        email,
+        displayName: buildSafeGoogleDisplayName(fbUser.displayName, email),
+        username: buildSafeGoogleUsername(fbUser.displayName, email, fbUser.uid),
+        role: defaultRole,
+        language: languageRef.current,
+      });
+      setProfile(created);
+      setActiveView('overview');
+      return created;
+    })();
+
+    inFlightGoogleSessionsRef.current.set(fbUser.uid, task);
+    try {
+      return await task;
+    } finally {
+      inFlightGoogleSessionsRef.current.delete(fbUser.uid);
+    }
+  };
+
+  // Firebase Auth listener & Google redirect completion
+  useEffect(() => {
+    let cancelled = false;
+    let settled = false;
+    const redirectPendingAtBoot = hasPendingGoogleRedirect();
+    const fallbackTimer = window.setTimeout(
+      () => {
+        if (!settled) {
+          clearGoogleRedirectPending();
+          setIsRedirectPending(false);
+          setAuthReady(true);
+        }
+      },
+      redirectPendingAtBoot ? 8000 : 1200
+    );
+
+    const redirectPromise = getRedirectResult(auth)
+      .then(async (redirectCred) => {
+        if (cancelled || !redirectCred?.user) return;
+        setIsAuthenticating(true);
+        const pendingRole = readPendingGoogleRole(true);
+        setFirebaseUser(redirectCred.user);
+        setIsPreviewMode(false);
+        await completeGoogleUserSession(redirectCred.user, pendingRole);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setAuthError(err);
+        }
+      })
+      .finally(() => {
+        clearGoogleRedirectPending();
+        if (!cancelled) {
+          setIsRedirectPending(false);
+          setIsAuthenticating(false);
+        }
+      });
 
     const unsub = onAuthStateChanged(
       auth,
@@ -481,7 +702,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setFirebaseUser(user);
         try {
           if (user) {
+            if (!cancelled) setIsAuthenticating(true);
             setIsPreviewMode(false);
+            await redirectPromise.catch(() => {});
             const existing = await getUserProfile(user.uid);
             if (existing) {
               if (existing.status === 'blocked') {
@@ -494,26 +717,39 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               if (existing.role === 'admin') {
                 setActiveView('admin');
               }
+            } else if (!authFlowInProgressRef.current) {
+              // Recover Google redirect sessions on mobile/PWA where getRedirectResult returns null
+              // due to partitioned storage even though Firebase Auth already completed sign-in.
+              const pendingRole = readPendingGoogleRole(true);
+              await completeGoogleUserSession(user, pendingRole);
             }
           } else if (!isPreviewModeRef.current) {
             setProfile(null);
           }
-        } catch {
+        } catch (err) {
+          if (user && !isPreviewModeRef.current && !cancelled) {
+            setAuthError(err);
+          }
           if (!isPreviewModeRef.current) {
             setProfile(null);
           }
         } finally {
+          if (!cancelled) setIsAuthenticating(false);
           setAuthReady(true);
         }
       },
-      () => {
+      (err) => {
         settled = true;
         window.clearTimeout(fallbackTimer);
+        if (!cancelled) {
+          setAuthError(err);
+        }
         setAuthReady(true);
       }
     );
 
     return () => {
+      cancelled = true;
       window.clearTimeout(fallbackTimer);
       unsub();
     };
@@ -692,25 +928,33 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const loginWithEmail = async (email: string, password: string) => {
-    const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
-    const existing = await getUserProfile(cred.user.uid);
-    if (!existing) {
-      const fallbackRole: UserRole = 'athlete';
-      const created = await createUserProfileAndDirectory({
-        uid: cred.user.uid,
-        email: cred.user.email ?? email.trim(),
-        displayName: cred.user.displayName || email.split('@')[0],
-        username: email.split('@')[0].replace(/[^a-zA-Z0-9_.-]/g, ''),
-        role: fallbackRole,
-        language,
-      });
-      setProfile(created);
-    } else {
-      if (existing.status === 'blocked') {
-        await signOut(auth);
-        throw new Error('Dieses Konto wurde durch einen Administrator gesperrt.');
+    setAuthError(null);
+    setIsAuthenticating(true);
+    authFlowInProgressRef.current = true;
+    try {
+      const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+      const existing = await getUserProfile(cred.user.uid);
+      if (!existing) {
+        const resolvedEmail = cred.user.email ?? email.trim();
+        const created = await createUserProfileAndDirectory({
+          uid: cred.user.uid,
+          email: resolvedEmail,
+          displayName: buildSafeGoogleDisplayName(cred.user.displayName, resolvedEmail),
+          username: buildSafeGoogleUsername(cred.user.displayName, resolvedEmail, cred.user.uid),
+          role: 'athlete',
+          language,
+        });
+        setProfile(created);
+      } else {
+        if (existing.status === 'blocked') {
+          await signOut(auth);
+          throw new Error('Dieses Konto wurde durch einen Administrator gesperrt.');
+        }
+        setProfile(existing);
       }
-      setProfile(existing);
+    } finally {
+      authFlowInProgressRef.current = false;
+      setIsAuthenticating(false);
     }
   };
 
@@ -722,43 +966,65 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     role: 'trainer' | 'athlete';
     specialtyOrGoal?: string;
   }) => {
-    const cred = await createUserWithEmailAndPassword(auth, params.email.trim(), params.password);
-    const created = await createUserProfileAndDirectory({
-      uid: cred.user.uid,
-      email: params.email.trim(),
-      displayName: params.displayName,
-      username: params.username,
-      role: params.role,
-      specialtyOrGoal: params.specialtyOrGoal,
-      language,
-    });
-    setProfile(created);
-    setActiveView('overview');
-  };
-
-  const loginWithGoogle = async (defaultRole: 'trainer' | 'athlete' = 'trainer') => {
-    const provider = new GoogleAuthProvider();
-    const cred = await signInWithPopup(auth, provider);
-    const existing = await getUserProfile(cred.user.uid);
-    if (existing) {
-      if (existing.status === 'blocked') {
-        await signOut(auth);
-        throw new Error('Dieses Konto wurde durch einen Administrator gesperrt.');
-      }
-      setProfile(existing);
-      setActiveView(existing.role === 'admin' ? 'admin' : 'overview');
-    } else {
-      const email = cred.user.email ?? `${cred.user.uid}@google.user`;
+    setAuthError(null);
+    setIsAuthenticating(true);
+    authFlowInProgressRef.current = true;
+    try {
+      const cred = await createUserWithEmailAndPassword(auth, params.email.trim(), params.password);
       const created = await createUserProfileAndDirectory({
         uid: cred.user.uid,
-        email,
-        displayName: cred.user.displayName || email.split('@')[0],
-        username: `${(cred.user.displayName || email.split('@')[0]).toLowerCase().replace(/[^a-z0-9]/g, '')}_${cred.user.uid.slice(0, 4)}`,
-        role: defaultRole,
+        email: params.email.trim(),
+        displayName: params.displayName,
+        username: params.username,
+        role: params.role,
+        specialtyOrGoal: params.specialtyOrGoal,
         language,
       });
       setProfile(created);
       setActiveView('overview');
+    } finally {
+      authFlowInProgressRef.current = false;
+      setIsAuthenticating(false);
+    }
+  };
+
+  const loginWithGoogle = async (defaultRole: 'trainer' | 'athlete' = 'trainer') => {
+    setAuthError(null);
+    setIsAuthenticating(true);
+    const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: 'select_account' });
+    const runtime = detectAuthRuntimeContext();
+    authFlowInProgressRef.current = true;
+    let redirected = false;
+    try {
+      let cred;
+      try {
+        cred = await signInWithPopup(auth, provider);
+      } catch (err) {
+        const code = extractFirebaseAuthCode(err);
+        if (shouldFallbackToRedirect(code, runtime)) {
+          writePendingGoogleRole(defaultRole);
+          markGoogleRedirectPending();
+          setIsRedirectPending(true);
+          redirected = true;
+          await signInWithRedirect(auth, provider);
+          return;
+        }
+        throw err;
+      }
+      await completeGoogleUserSession(cred.user, defaultRole);
+    } catch (err) {
+      if (redirected) {
+        clearGoogleRedirectPending();
+        setIsRedirectPending(false);
+        redirected = false;
+      }
+      throw err;
+    } finally {
+      authFlowInProgressRef.current = false;
+      if (!redirected) {
+        setIsAuthenticating(false);
+      }
     }
   };
 
@@ -771,6 +1037,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       exitPreviewMode();
       return;
     }
+    clearGoogleRedirectPending();
+    setIsRedirectPending(false);
     await signOut(auth);
     setProfile(null);
     setActiveConversationId(null);
@@ -781,6 +1049,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const setLanguage = async (lang: AppLanguage) => {
     setLanguageState(lang);
+    persistStoredLanguage(lang);
     if (!profile) return;
     if (isPreviewMode) {
       setProfile({ ...profile, language: lang });
@@ -2272,6 +2541,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const value: AppContextValue = {
     authReady,
+    isAuthenticating,
+    isRedirectPending,
+    authError,
+    clearAuthError,
     isPreviewMode,
     quotaExceeded,
     dismissQuotaWarning,

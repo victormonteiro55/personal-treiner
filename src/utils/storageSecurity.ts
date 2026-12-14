@@ -5,6 +5,7 @@ export const STORAGE_LIMITS = {
   VIDEO_MAX_BYTES: 50 * 1024 * 1024,
   CHAT_FILE_MAX_BYTES: 50 * 1024 * 1024,
   CHAT_VIDEO_MAX_BYTES: 50 * 1024 * 1024,
+  CHAT_AUDIO_MAX_BYTES: 50 * 1024 * 1024,
 } as const;
 
 export const ALLOWED_IMAGE_MIME_TYPES = [
@@ -21,6 +22,14 @@ export const ALLOWED_VIDEO_MIME_TYPES = [
   'video/quicktime',
 ] as const;
 
+export const ALLOWED_AUDIO_MIME_TYPES = [
+  'audio/webm',
+  'audio/ogg',
+  'audio/mp4',
+  'audio/mpeg',
+  'audio/wav',
+] as const;
+
 export type ProfilePhotoVisibility = 'private' | 'connections' | 'directory';
 export type StorageArea =
   | 'profile_photo'
@@ -35,6 +44,7 @@ const SAFE_FILENAME_REGEX = /^[a-zA-Z0-9][a-zA-Z0-9._-]{2,127}$/;
 const IMAGE_EXT_REGEX = /\.(jpg|jpeg|png|webp)$/i;
 const PDF_EXT_REGEX = /\.pdf$/i;
 const VIDEO_EXT_REGEX = /\.(mp4|m4v|webm|mov)$/i;
+const AUDIO_EXT_REGEX = /\.(weba|webm|ogg|oga|m4a|mp3|wav)$/i;
 
 const EXT_TO_MIME: Record<string, string> = {
   jpg: 'image/jpeg',
@@ -46,6 +56,12 @@ const EXT_TO_MIME: Record<string, string> = {
   m4v: 'video/mp4',
   webm: 'video/webm',
   mov: 'video/quicktime',
+  weba: 'audio/webm',
+  ogg: 'audio/ogg',
+  oga: 'audio/ogg',
+  m4a: 'audio/mp4',
+  mp3: 'audio/mpeg',
+  wav: 'audio/wav',
 };
 
 export function isValidStorageId(id: string): boolean {
@@ -136,6 +152,30 @@ export function resolveAttachmentMimeType(fileName: string, declaredMimeType: st
     return cleanMime === 'video/mp4' || cleanMime === 'video/x-m4v' ? 'video/mp4' : null;
   }
 
+  if (ext === 'webm') {
+    return cleanMime === 'audio/webm' ? 'audio/webm' : cleanMime === 'video/webm' ? 'video/webm' : null;
+  }
+
+  if (ext === 'm4a') {
+    return cleanMime === 'audio/mp4' || cleanMime === 'audio/x-m4a' || cleanMime === 'audio/aac' || cleanMime === 'video/mp4'
+      ? 'audio/mp4'
+      : null;
+  }
+
+  if (ext === 'mp3') {
+    return cleanMime === 'audio/mpeg' || cleanMime === 'audio/mp3' ? 'audio/mpeg' : null;
+  }
+
+  if (ext === 'wav') {
+    return cleanMime === 'audio/wav' || cleanMime === 'audio/wave' || cleanMime === 'audio/x-wav'
+      ? 'audio/wav'
+      : null;
+  }
+
+  if (ext === 'ogg' || ext === 'oga') {
+    return cleanMime === 'audio/ogg' || cleanMime === 'application/ogg' ? 'audio/ogg' : null;
+  }
+
   return cleanMime === expectedMime ? expectedMime : null;
 }
 
@@ -163,6 +203,9 @@ export function validateStorageUpload(params: {
   const isVideo =
     (ALLOWED_VIDEO_MIME_TYPES as readonly string[]).includes(contentType) &&
     VIDEO_EXT_REGEX.test(fileName);
+  const isAudio =
+    (ALLOWED_AUDIO_MIME_TYPES as readonly string[]).includes(contentType) &&
+    AUDIO_EXT_REGEX.test(fileName);
 
   if (area === 'profile_photo') {
     if (!isImage) {
@@ -175,15 +218,17 @@ export function validateStorageUpload(params: {
   }
 
   if (area === 'conversation_attachment') {
-    if (!isImage && !isPdf && !isVideo) {
+    if (!isImage && !isPdf && !isVideo && !isAudio) {
       return {
         valid: false,
-        reason: 'Only JPEG/PNG/WebP images, PDFs, and MP4/WebM/MOV videos are allowed.',
+        reason: 'Only JPEG/PNG/WebP images, PDFs, MP4/WebM/MOV videos, and voice/audio files are allowed.',
       };
     }
     const maxBytes = isVideo
       ? STORAGE_LIMITS.CHAT_VIDEO_MAX_BYTES
-      : STORAGE_LIMITS.CHAT_FILE_MAX_BYTES;
+      : isAudio
+        ? STORAGE_LIMITS.CHAT_AUDIO_MAX_BYTES
+        : STORAGE_LIMITS.CHAT_FILE_MAX_BYTES;
     if (sizeBytes > maxBytes) {
       return { valid: false, reason: `File exceeds maximum allowed size (${maxBytes} bytes).` };
     }

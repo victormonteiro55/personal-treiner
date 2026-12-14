@@ -135,6 +135,37 @@ test('prepareValidatedChatUpload accepts image/pdf/video up to 50 MB and rejects
   });
   assert.equal(validVideo.ok, true);
 
+  const validAudioWebm = prepareValidatedChatUpload({
+    conversationId: 'athlete1_trainerA',
+    uid: 'athlete1',
+    rawFileName: 'recado.webm',
+    contentType: 'audio/webm;codecs=opus',
+    expectedKind: 'audio',
+    byteLength: 120_000,
+    nowMs: 1733080000000,
+  });
+  assert.equal(validAudioWebm.ok, true);
+  if (validAudioWebm.ok) {
+    assert.equal(validAudioWebm.kind, 'audio');
+    assert.equal(validAudioWebm.mimeType, 'audio/webm');
+    assert.match(validAudioWebm.storedFileName, /\.weba$/);
+  }
+
+  const validAudioM4a = prepareValidatedChatUpload({
+    conversationId: 'athlete1_trainerA',
+    uid: 'trainerA',
+    rawFileName: 'audio_20261208_170000.m4a',
+    contentType: 'audio/mp4',
+    expectedKind: 'audio',
+    byteLength: 85_000,
+    nowMs: 1733080000000,
+  });
+  assert.equal(validAudioM4a.ok, true);
+  if (validAudioM4a.ok) {
+    assert.equal(validAudioM4a.kind, 'audio');
+    assert.equal(validAudioM4a.mimeType, 'audio/mp4');
+  }
+
   const oversized = prepareValidatedChatUpload({
     conversationId: 'athlete1_trainerA',
     uid: 'athlete1',

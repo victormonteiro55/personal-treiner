@@ -33,6 +33,7 @@ export interface TranslationBundle {
     registerAction: string;
     resetAction: string;
     googleAction: string;
+    signingInStatus: string;
     forgotLink: string;
     backToLogin: string;
     switchToRegister: string;
@@ -298,6 +299,16 @@ export interface TranslationBundle {
     attachPhoto: string;
     attachVideo: string;
     attachPdf: string;
+    attachAudio: string;
+    recordAudio: string;
+    stopRecording: string;
+    cancelRecording: string;
+    sendAudio: string;
+    recordingStatus: string;
+    micPermissionDenied: string;
+    micNotSupported: string;
+    micNoDevice: string;
+    recordingEmpty: string;
     removeAttachment: string;
     uploadingAttachment: string;
     loadingAttachment: string;
@@ -490,6 +501,7 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationBundle> = {
       registerAction: 'Kostenlos registrieren',
       resetAction: 'Link zum Zurücksetzen senden',
       googleAction: 'Mit Google fortfahren',
+      signingInStatus: 'Anmeldung wird abgeschlossen…',
       forgotLink: 'Passwort vergessen?',
       backToLogin: 'Zurück zur Anmeldung',
       switchToRegister: 'Noch kein Konto? Jetzt registrieren',
@@ -756,14 +768,24 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationBundle> = {
       attachPhoto: 'Foto',
       attachVideo: 'Video',
       attachPdf: 'PDF',
+      attachAudio: 'Audio',
+      recordAudio: 'Sprachnachricht aufnehmen',
+      stopRecording: 'Aufnahme beenden',
+      cancelRecording: 'Aufnahme verwerfen',
+      sendAudio: 'Audio senden',
+      recordingStatus: 'Aufnahme läuft…',
+      micPermissionDenied: 'Mikrofonzugriff wurde blockiert. Bitte erlauben Sie das Mikrofon im Browser.',
+      micNotSupported: 'Audioaufnahme wird von diesem Browser oder Kontext nicht unterstützt.',
+      micNoDevice: 'Kein funktionsfähiges Mikrofon gefunden.',
+      recordingEmpty: 'Die Audioaufnahme war zu kurz. Bitte versuchen Sie es erneut.',
       removeAttachment: 'Anhang entfernen',
       uploadingAttachment: 'Wird hochgeladen…',
       loadingAttachment: 'Anhang wird geladen…',
       retryAttachment: 'Erneut laden',
       openFile: 'Öffnen',
       downloadPdf: 'PDF öffnen',
-      invalidFileType: 'Nicht unterstütztes Dateiformat. Erlaubt: JPG/PNG/WebP, PDF, MP4/WebM/MOV.',
-      fileTooLarge: 'Die Datei überschreitet das Limit von 50 MB (Foto, PDF & Video).',
+      invalidFileType: 'Nicht unterstütztes Dateiformat. Erlaubt: JPG/PNG/WebP, PDF, MP4/WebM/MOV und Audio.',
+      fileTooLarge: 'Die Datei überschreitet das Limit von 50 MB (Foto, PDF, Video & Audio).',
       emptyFileError: 'Die ausgewählte Datei ist leer.',
       unsafeFileNameError: 'Bitte benennen Sie die Datei ohne Sonderzeichen oder Pfade um.',
       deleteMessage: 'Nachricht löschen',
@@ -946,6 +968,7 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationBundle> = {
       registerAction: 'Create free account',
       resetAction: 'Send reset email',
       googleAction: 'Continue with Google',
+      signingInStatus: 'Signing into your account…',
       forgotLink: 'Forgot password?',
       backToLogin: 'Back to sign in',
       switchToRegister: 'New here? Create an account',
@@ -1212,14 +1235,24 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationBundle> = {
       attachPhoto: 'Photo',
       attachVideo: 'Video',
       attachPdf: 'PDF',
+      attachAudio: 'Audio',
+      recordAudio: 'Record voice message',
+      stopRecording: 'Stop recording',
+      cancelRecording: 'Discard recording',
+      sendAudio: 'Send audio',
+      recordingStatus: 'Recording…',
+      micPermissionDenied: 'Microphone permission was denied. Please allow microphone access in your browser.',
+      micNotSupported: 'Voice recording is not supported in this browser or context.',
+      micNoDevice: 'No working microphone device was found.',
+      recordingEmpty: 'The recording was empty. Please try again.',
       removeAttachment: 'Remove attachment',
       uploadingAttachment: 'Uploading…',
       loadingAttachment: 'Loading attachment…',
       retryAttachment: 'Retry loading',
       openFile: 'Open',
       downloadPdf: 'Open PDF',
-      invalidFileType: 'Unsupported file type. Allowed: JPG/PNG/WebP, PDF, MP4/WebM/MOV.',
-      fileTooLarge: 'File exceeds the 50 MB limit (Photo, PDF & Video).',
+      invalidFileType: 'Unsupported file type. Allowed: JPG/PNG/WebP, PDF, MP4/WebM/MOV, and audio.',
+      fileTooLarge: 'File exceeds the 50 MB limit (Photo, PDF, Video & Audio).',
       emptyFileError: 'Selected file is empty.',
       unsafeFileNameError: 'Please rename the file using standard letters, numbers, dots, or dashes.',
       deleteMessage: 'Delete message',
@@ -1402,6 +1435,7 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationBundle> = {
       registerAction: 'Cadastrar gratuitamente',
       resetAction: 'Enviar link de recuperação',
       googleAction: 'Continuar com Google',
+      signingInStatus: 'Entrando na sua conta…',
       forgotLink: 'Esqueceu a senha?',
       backToLogin: 'Voltar ao login',
       switchToRegister: 'Ainda não tem conta? Cadastre-se',
@@ -1668,14 +1702,24 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationBundle> = {
       attachPhoto: 'Foto',
       attachVideo: 'Vídeo',
       attachPdf: 'PDF',
+      attachAudio: 'Áudio',
+      recordAudio: 'Gravar mensagem de áudio',
+      stopRecording: 'Parar gravação',
+      cancelRecording: 'Cancelar gravação',
+      sendAudio: 'Enviar áudio',
+      recordingStatus: 'Gravando…',
+      micPermissionDenied: 'Permissão do microfone negada. Libere o acesso ao microfone no navegador.',
+      micNotSupported: 'A gravação de áudio não é suportada neste navegador ou dispositivo.',
+      micNoDevice: 'Nenhum microfone disponível foi encontrado.',
+      recordingEmpty: 'A gravação ficou vazia. Tente gravar novamente.',
       removeAttachment: 'Remover anexo',
       uploadingAttachment: 'Enviando arquivo…',
       loadingAttachment: 'Carregando anexo…',
       retryAttachment: 'Tentar carregar novamente',
       openFile: 'Abrir',
       downloadPdf: 'Abrir PDF',
-      invalidFileType: 'Formato não suportado. Permitidos: JPG/PNG/WebP, PDF e vídeos MP4/WebM/MOV.',
-      fileTooLarge: 'O arquivo excede o limite de 50 MB (Foto, PDF e Vídeo).',
+      invalidFileType: 'Formato não suportado. Permitidos: JPG/PNG/WebP, PDF, vídeos MP4/WebM/MOV e áudio.',
+      fileTooLarge: 'O arquivo excede o limite de 50 MB (Foto, PDF, Vídeo e Áudio).',
       emptyFileError: 'O arquivo selecionado está vazio.',
       unsafeFileNameError: 'Renomeie o arquivo usando apenas letras, números, pontos ou traços.',
       deleteMessage: 'Apagar mensagem',

@@ -75,7 +75,7 @@ test('firestore.rules enforces participant-only access on conversations and mess
     /match \/messages\/\{messageId\}[\s\S]*?exists\(\/databases\/\$\(database\)\/documents\/conversations\/\$\(conversationId\)\)/
   );
   assert.match(rules, /function isValidChatAttachment\(att\)/);
-  assert.match(rules, /att\.kind in \['image', 'pdf', 'video'\]/);
+  assert.match(rules, /att\.kind in \['image', 'pdf', 'video', 'audio'\]/);
   assert.match(rules, /'mediaId' in att/);
   assert.match(rules, /att\.url\.matches\('\^https:\/\/\.\*'\)/);
   assert.match(rules, /att\.url\.matches\('\^\/api\/chat-media\//);
@@ -531,6 +531,10 @@ test('Req 4: Private messages can only be read and sent by conversation particip
   assert.equal(policy.canDeleteMessageForMe(trainerA, 'm1', ['trainerA']), true);
   assert.equal(policy.canDeleteMessageForMe(athlete1, 'm1', ['athlete1', 'trainerA']), false);
   assert.equal(policy.canDeleteMessageForMe(eavesdropper, 'm1', ['athlete2']), false);
+
+  const rules = fs.readFileSync(rulesPath, 'utf-8');
+  assert.match(rules, /att\.kind in \['image', 'pdf', 'video', 'audio'\]/);
+  assert.match(rules, /att\.kind == 'audio' && att\.mimeType in \['audio\/webm', 'audio\/ogg', 'audio\/mp4', 'audio\/mpeg', 'audio\/wav'\]/);
 });
 
 test('WaterLogs: Athlete isolation, linked trainer read-only visibility, and amount bounds enforced', () => {

@@ -159,7 +159,9 @@ export function prepareValidatedChatUpload(params: {
 
   const rawKind = Array.isArray(params.expectedKind) ? params.expectedKind[0] : params.expectedKind;
   const expectedKind: ChatAttachmentKind | undefined =
-    rawKind === 'image' || rawKind === 'pdf' || rawKind === 'video' ? rawKind : undefined;
+    rawKind === 'image' || rawKind === 'pdf' || rawKind === 'video' || rawKind === 'audio'
+      ? rawKind
+      : undefined;
 
   const mimeType = resolveAttachmentMimeType(safeFileName, params.contentType ?? '');
   if (!mimeType) {
@@ -184,7 +186,14 @@ export function prepareValidatedChatUpload(params: {
     };
   }
 
-  const baseUnique = buildUniqueChatStorageFileName(validation.safeFileName, params.nowMs);
+  const storageInputName =
+    validation.kind === 'audio' &&
+    validation.mimeType === 'audio/webm' &&
+    validation.safeFileName.toLowerCase().endsWith('.webm')
+      ? `${validation.safeFileName.slice(0, -5)}.weba`
+      : validation.safeFileName;
+
+  const baseUnique = buildUniqueChatStorageFileName(storageInputName, params.nowMs);
   if (!baseUnique) {
     return {
       ok: false,

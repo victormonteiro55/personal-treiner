@@ -122,8 +122,16 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
     setMobileMenuOpen(false);
   };
 
+  const isMessagesView = activeView === 'messages';
+
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex">
+    <div
+      className={`${
+        isMessagesView
+          ? 'h-dvh overflow-hidden lg:h-auto lg:min-h-screen lg:overflow-visible'
+          : 'min-h-screen'
+      } bg-slate-50 dark:bg-slate-950 flex`}
+    >
       {/* Desktop Sidebar */}
       <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 z-20">
         <div className="h-16 px-6 flex items-center border-b border-slate-200 dark:border-slate-800">
@@ -248,7 +256,11 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
       )}
 
       {/* Main Content Area */}
-      <div className="flex-1 lg:pl-64 flex flex-col min-w-0">
+      <div
+        className={`flex-1 lg:pl-64 flex flex-col min-w-0 ${
+          isMessagesView ? 'min-h-0 h-full lg:h-auto' : ''
+        }`}
+      >
         {isPreviewMode && (
           <div className="bg-amber-50 dark:bg-amber-950/40 border-b border-amber-200 dark:border-amber-900/60 px-4 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900 dark:text-amber-200">
             <span>{t.common.previewBanner}</span>
@@ -482,8 +494,19 @@ export const SidebarLayout: React.FC<{ children: React.ReactNode }> = ({ childre
           </div>
         </header>
 
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto pb-20 lg:pb-8">
-          <div key={activeView} className="animate-view-enter">
+        <main
+          className={`flex-1 max-w-7xl w-full mx-auto ${
+            isMessagesView
+              ? 'min-h-0 flex flex-col p-2.5 sm:p-5 lg:p-8 pb-[4.25rem] lg:pb-8'
+              : 'p-4 sm:p-6 lg:p-8 pb-20 lg:pb-8'
+          }`}
+        >
+          <div
+            key={activeView}
+            className={`animate-view-enter ${
+              isMessagesView ? 'flex-1 min-h-0 flex flex-col' : ''
+            }`}
+          >
             {children}
           </div>
         </main>

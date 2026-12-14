@@ -71,6 +71,10 @@ service firebase.storage {
       return fileName.matches('.*\\.(mp4|m4v|webm|mov|MP4|M4V|WEBM|MOV)$');
     }
 
+    function isAudioExtension(fileName) {
+      return fileName.matches('.*\\.(weba|webm|ogg|oga|m4a|mp3|wav|WEBA|WEBM|OGG|OGA|M4A|MP3|WAV)$');
+    }
+
     // Strict MIME + extension + byte-size validation (blocks SVG/HTML/JS/executables)
     function isValidImageUpload(fileName, maxBytes) {
       return request.resource != null
@@ -102,15 +106,26 @@ service firebase.storage {
         && request.resource.contentType in ['video/mp4', 'video/webm', 'video/quicktime'];
     }
 
+    function isValidAudioUpload(fileName, maxBytes) {
+      return request.resource != null
+        && isValidFileName(fileName)
+        && isAudioExtension(fileName)
+        && request.resource.size > 0
+        && request.resource.size <= maxBytes
+        && request.resource.contentType is string
+        && request.resource.contentType in ['audio/webm', 'audio/ogg', 'audio/mp4', 'audio/mpeg', 'audio/wav'];
+    }
+
     function isValidMediaOrPdfUpload(fileName, maxImageBytes, maxPdfBytes) {
       return isValidImageUpload(fileName, maxImageBytes)
         || isValidDocumentUpload(fileName, maxPdfBytes);
     }
 
-    function isValidChatAttachmentUpload(fileName, maxImageBytes, maxPdfBytes, maxVideoBytes) {
+    function isValidChatAttachmentUpload(fileName, maxImageBytes, maxPdfBytes, maxVideoBytes, maxAudioBytes) {
       return isValidImageUpload(fileName, maxImageBytes)
         || isValidDocumentUpload(fileName, maxPdfBytes)
-        || isValidVideoUpload(fileName, maxVideoBytes);
+        || isValidVideoUpload(fileName, maxVideoBytes)
+        || isValidAudioUpload(fileName, maxAudioBytes);
     }
 
     function hasValidUploadMetadata(expectedUploaderUid) {
@@ -374,7 +389,7 @@ service firebase.storage {
       allow create: if isOwner(senderId)
         && isValidId(senderId)
         && isConversationParticipant(conversationId)
-        && isValidChatAttachmentUpload(fileName, 50 * 1024 * 1024, 50 * 1024 * 1024, 50 * 1024 * 1024)
+        && isValidChatAttachmentUpload(fileName, 50 * 1024 * 1024, 50 * 1024 * 1024, 50 * 1024 * 1024, 50 * 1024 * 1024)
         && hasValidUploadMetadata(senderId);
 
       allow update: if false;

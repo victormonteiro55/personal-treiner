@@ -4,6 +4,7 @@
  */
 
 import React from 'react';
+import { Loader2 } from 'lucide-react';
 import { AppProvider, useApp } from './context/AppContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AuthScreen } from './components/AuthScreen';
@@ -21,12 +22,41 @@ import { NutritionView } from './components/NutritionView';
 import { WorkoutTemplatesView } from './components/WorkoutTemplatesView';
 
 const AppContent: React.FC = () => {
-  const { authReady, profile, firebaseUser, activeView, t } = useApp();
+  const {
+    authReady,
+    isRedirectPending,
+    authError,
+    isPreviewMode,
+    profile,
+    firebaseUser,
+    activeView,
+    t,
+  } = useApp();
 
-  if (!authReady) {
+  if (
+    !authReady ||
+    (isRedirectPending && !authError && !isPreviewMode) ||
+    (!profile && firebaseUser && !authError && !isPreviewMode)
+  ) {
+    const statusLabel =
+      (isRedirectPending || (firebaseUser && !authError && !isPreviewMode))
+        ? t.auth.signingInStatus
+        : t.common.loading;
     return (
-      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center text-sm text-slate-500 dark:text-slate-400">
-        {t.common.loading}
+      <div
+        role="status"
+        aria-live="polite"
+        className="min-h-[100dvh] bg-slate-50 dark:bg-slate-950 flex flex-col items-center justify-center px-6"
+      >
+        <div className="flex flex-col items-center gap-3 text-center">
+          <span className="text-base font-bold tracking-tight text-slate-900 dark:text-slate-100">
+            {t.brand}
+          </span>
+          <div className="inline-flex items-center gap-2.5 text-sm text-slate-500 dark:text-slate-400">
+            <Loader2 className="w-4 h-4 animate-spin text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+            <span>{statusLabel}</span>
+          </div>
+        </div>
       </div>
     );
   }

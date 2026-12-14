@@ -165,7 +165,7 @@ export interface Conversation {
   updatedAt: string;
 }
 
-export type ChatAttachmentKind = 'image' | 'pdf' | 'video';
+export type ChatAttachmentKind = 'image' | 'pdf' | 'video' | 'audio';
 
 export interface ChatAttachment {
   kind: ChatAttachmentKind;

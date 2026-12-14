@@ -6,6 +6,7 @@ import type {
   UserDirectoryEntry,
 } from '../types/fitness.ts';
 import {
+  ALLOWED_AUDIO_MIME_TYPES,
   ALLOWED_DOCUMENT_MIME_TYPES,
   ALLOWED_IMAGE_MIME_TYPES,
   ALLOWED_VIDEO_MIME_TYPES,
@@ -264,6 +265,8 @@ export function validateChatMediaFile(
     kind = 'pdf';
   } else if ((ALLOWED_VIDEO_MIME_TYPES as readonly string[]).includes(mimeType)) {
     kind = 'video';
+  } else if ((ALLOWED_AUDIO_MIME_TYPES as readonly string[]).includes(mimeType)) {
+    kind = 'audio';
   }
 
   if (!kind || (expectedKind && kind !== expectedKind)) {
@@ -337,13 +340,122 @@ export function formatAttachmentPreviewLabel(
   language: AppLanguage
 ): string {
   const labels: Record<AppLanguage, Record<ChatAttachmentKind, string>> = {
-    pt: { image: 'Foto', pdf: 'PDF', video: 'Vídeo' },
-    en: { image: 'Photo', pdf: 'PDF', video: 'Video' },
-    de: { image: 'Foto', pdf: 'PDF', video: 'Video' },
+    pt: { image: 'Foto', pdf: 'PDF', video: 'Vídeo', audio: 'Áudio' },
+    en: { image: 'Photo', pdf: 'PDF', video: 'Video', audio: 'Audio' },
+    de: { image: 'Foto', pdf: 'PDF', video: 'Video', audio: 'Audio' },
   };
   const tag = labels[language][kind];
   const cleanName = fileName.trim().slice(0, 140);
   return `[${tag}] ${cleanName}`.slice(0, 400);
+}
+
+export const AUDIO_RECORDING_MAX_SECONDS = 300;
+
+export interface AudioRecordingFormat {
+  recorderMimeType?: string;
+  uploadMimeType: string;
+  extension: 'weba' | 'ogg' | 'm4a';
+}
+
+const AUDIO_RECORDING_CANDIDATES: ReadonlyArray<{
+  mimeType: string;
+  uploadMimeType: string;
+  extension: 'weba' | 'ogg' | 'm4a';
+}> = [
+  { mimeType: 'audio/webm;codecs=opus', uploadMimeType: 'audio/webm', extension: 'weba' },
+  { mimeType: 'audio/webm', uploadMimeType: 'audio/webm', extension: 'weba' },
+  { mimeType: 'audio/ogg;codecs=opus', uploadMimeType: 'audio/ogg', extension: 'ogg' },
+  { mimeType: 'audio/ogg', uploadMimeType: 'audio/ogg', extension: 'ogg' },
+  { mimeType: 'audio/mp4;codecs=mp4a.40.2', uploadMimeType: 'audio/mp4', extension: 'm4a' },
+  { mimeType: 'audio/mp4', uploadMimeType: 'audio/mp4', extension: 'm4a' },
+];
+
+export function pickSupportedAudioRecordingMime(
+  isTypeSupported?: (mimeType: string) => boolean
+): AudioRecordingFormat {
+  if (typeof isTypeSupported === 'function') {
+    for (const candidate of AUDIO_RECORDING_CANDIDATES) {
+      try {
+        if (isTypeSupported(candidate.mimeType)) {
+          return {
+            recorderMimeType: candidate.mimeType,
+            uploadMimeType: candidate.uploadMimeType,
+            extension: candidate.extension,
+          };
+        }
+      } catch {
+        // Continue checking fallback MIME candidates
+      }
+    }
+  }
+  return {
+    uploadMimeType: 'audio/webm',
+    extension: 'weba',
+  };
+}
+
+export function normalizeRecordedAudioMime(
+  rawMimeType: string | undefined,
+  fallbackUploadMime = 'audio/webm'
+): { uploadMimeType: string; extension: 'weba' | 'ogg' | 'm4a' | 'mp3' | 'wav' } {
+  const clean = (rawMimeType || fallbackUploadMime).split(';')[0].trim().toLowerCase();
+  if (clean === 'audio/ogg' || clean === 'application/ogg') {
+    return { uploadMimeType: 'audio/ogg', extension: 'ogg' };
+  }
+  if (clean === 'audio/mp4' || clean === 'audio/x-m4a' || clean === 'audio/aac') {
+    return { uploadMimeType: 'audio/mp4', extension: 'm4a' };
+  }
+  if (clean === 'audio/mpeg' || clean === 'audio/mp3') {
+    return { uploadMimeType: 'audio/mpeg', extension: 'mp3' };
+  }
+  if (clean === 'audio/wav' || clean === 'audio/wave' || clean === 'audio/x-wav') {
+    return { uploadMimeType: 'audio/wav', extension: 'wav' };
+  }
+  return { uploadMimeType: 'audio/webm', extension: 'weba' };
+}
+
+export function buildRecordedAudioFileName(
+  mimeType: string | undefined,
+  timestampMs: number = Date.now()
+): string {
+  const { extension } = normalizeRecordedAudioMime(mimeType);
+  const d = new Date(Number.isFinite(timestampMs) ? timestampMs : Date.now());
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const stamp = [
+    d.getUTCFullYear(),
+    pad(d.getUTCMonth() + 1),
+    pad(d.getUTCDate()),
+    '_',
+    pad(d.getUTCHours()),
+    pad(d.getUTCMinutes()),
+    pad(d.getUTCSeconds()),
+  ].join('');
+  return `audio_${stamp}.${extension}`;
+}
+
+export function formatAudioDuration(totalSeconds: number): string {
+  if (!Number.isFinite(totalSeconds) || totalSeconds < 0) return '0:00';
+  const clamped = Math.floor(totalSeconds);
+  const mins = Math.floor(clamped / 60);
+  const secs = clamped % 60;
+  return `${mins}:${String(secs).padStart(2, '0')}`;
+}
+
+export type MicrophoneErrorCode = 'unsupported' | 'permission_denied' | 'no_device' | 'unknown';
+
+export function mapMicrophoneErrorCode(err: unknown): MicrophoneErrorCode {
+  if (typeof err !== 'object' || err === null) return 'unknown';
+  const name = 'name' in err ? String((err as { name?: unknown }).name ?? '') : '';
+  if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError') {
+    return 'permission_denied';
+  }
+  if (name === 'NotFoundError' || name === 'DevicesNotFoundError' || name === 'NotReadableError') {
+    return 'no_device';
+  }
+  if (name === 'NotSupportedError' || name === 'TypeError') {
+    return 'unsupported';
+  }
+  return 'unknown';
 }
 
 export function formatDeletedMessagePreview(language: AppLanguage): string {

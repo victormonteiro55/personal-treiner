@@ -1,10 +1,14 @@
-import React, { useState } from 'react';
-import { ArrowRight, CheckCircle2, Globe, KeyRound, Moon, Sun } from 'lucide-react';
-import firebaseConfig from '../../firebase-applet-config.json';
+import React, { useEffect, useMemo, useState } from 'react';
+import { ArrowRight, Check, CheckCircle2, Copy, Globe, Loader2, Moon, Smartphone, Sun } from 'lucide-react';
 import heroStudioImg from '../assets/images/hero_studio_training_1795400778525.jpg';
 import { useApp } from '../context/AppContext';
 import type { AppLanguage } from '../types/fitness';
-import { getQuotaExceededMessage, isFirestoreQuotaError } from '../utils/firestoreErrors';
+import {
+  detectAuthRuntimeContext,
+  formatFirebaseAuthError,
+  type AuthSetupHint,
+} from '../utils/authErrors';
+import { getQuotaExceededMessage } from '../utils/firestoreErrors';
 import { isValidEmail, isValidUsername } from '../utils/validators';
 
 type AuthMode = 'login' | 'register' | 'reset';
@@ -17,14 +21,12 @@ const AUTH_EXTRA_COPY: Record<
     shortPassword: string;
     shortName: string;
     invalidUsername: string;
-    authFailed: string;
-    providerDisabled: string;
-    invalidCredentials: string;
-    emailInUse: string;
-    googleCancelled: string;
-    setupTipTitle: string;
-    setupTipPrefix: string;
-    setupTipSuffix: string;
+    mobilePwaTipTitle: string;
+    mobilePwaTipBody: string;
+    inAppBrowserTipTitle: string;
+    inAppBrowserTipBody: string;
+    copyLinkBtn: string;
+    copiedLinkBtn: string;
     orDivider: string;
     heroAlt: string;
     trainerPlaceholder: string;
@@ -37,15 +39,14 @@ const AUTH_EXTRA_COPY: Record<
     shortPassword: 'Das Passwort muss mindestens 6 Zeichen lang sein.',
     shortName: 'Bitte geben Sie Ihren vollständigen Namen an (mind. 2 Zeichen).',
     invalidUsername: 'Der Benutzername benötigt 2–40 Zeichen (Buchstaben, Zahlen, _, ., -).',
-    authFailed: 'Authentifizierung fehlgeschlagen.',
-    providerDisabled:
-      'E-Mail/Passwort-Anmeldung ist im Firebase-Projekt noch nicht aktiviert. Nutzen Sie Google-Anmeldung oder aktivieren Sie den Anbieter in der Firebase Console.',
-    invalidCredentials: 'E-Mail oder Passwort sind nicht korrekt.',
-    emailInUse: 'Diese E-Mail-Adresse ist bereits registriert.',
-    googleCancelled: 'Google-Anmeldung abgebrochen.',
-    setupTipTitle: 'Firebase Console Einrichtung (E-Mail/Passwort):',
-    setupTipPrefix: 'Öffnen Sie Authentication → Sign-in method im Projekt',
-    setupTipSuffix: 'und aktivieren Sie den Anbieter „E-Mail/Passwort“.',
+    mobilePwaTipTitle: 'Hinweis für installierte Handy-App (PWA):',
+    mobilePwaTipBody:
+      'Manche Handy-Systeme blockieren Google-Pop-ups in installierten Web-Apps. Melden Sie sich im Browser (Chrome/Safari) an oder nutzen Sie E-Mail & Passwort direkt in der App.',
+    inAppBrowserTipTitle: 'In-App-Browser erkannt:',
+    inAppBrowserTipBody:
+      'Google blockiert die Anmeldung in internen App-Browsern (z. B. WhatsApp/Instagram). Kopieren Sie den Link und öffnen Sie ihn in Chrome oder Safari.',
+    copyLinkBtn: 'Link für Chrome / Safari kopieren',
+    copiedLinkBtn: 'Link kopiert',
     orDivider: 'oder',
     heroAlt: 'Minimalistisches deutsches Personal-Training-Studio mit Langhanteln und Turnringen',
     trainerPlaceholder: 'Kraftaufbau & Athletik',
@@ -57,15 +58,14 @@ const AUTH_EXTRA_COPY: Record<
     shortPassword: 'Password must be at least 6 characters long.',
     shortName: 'Please enter your full name (at least 2 characters).',
     invalidUsername: 'Username requires 2–40 characters (letters, numbers, _, ., -).',
-    authFailed: 'Authentication failed.',
-    providerDisabled:
-      'Email/password sign-in is not yet enabled in Firebase. Use Google sign-in or enable the provider in Firebase Console.',
-    invalidCredentials: 'Email or password is incorrect.',
-    emailInUse: 'This email address is already registered.',
-    googleCancelled: 'Google sign-in cancelled.',
-    setupTipTitle: 'Firebase Console setup (Email/Password):',
-    setupTipPrefix: 'Open Authentication → Sign-in method in project',
-    setupTipSuffix: 'and enable the Email/Password sign-in provider.',
+    mobilePwaTipTitle: 'Installed mobile app (PWA) tip:',
+    mobilePwaTipBody:
+      'Some mobile OS standalone apps isolate cookies/popups for Google login. Open this URL in Chrome/Safari to sign in or use email & password directly inside the app.',
+    inAppBrowserTipTitle: 'In-app browser detected:',
+    inAppBrowserTipBody:
+      'Google blocks sign-in inside embedded app browsers (like WhatsApp or Instagram). Copy the link and open it in Chrome or Safari.',
+    copyLinkBtn: 'Copy link for Chrome / Safari',
+    copiedLinkBtn: 'Link copied',
     orDivider: 'or',
     heroAlt: 'Minimalist personal training studio with barbells and gymnastic rings',
     trainerPlaceholder: 'Strength & Conditioning',
@@ -77,15 +77,14 @@ const AUTH_EXTRA_COPY: Record<
     shortPassword: 'A senha deve ter pelo menos 6 caracteres.',
     shortName: 'Por favor, informe seu nome completo (mín. 2 caracteres).',
     invalidUsername: 'O nome de usuário precisa ter entre 2 e 40 caracteres (letras, números, _, ., -).',
-    authFailed: 'Falha na autenticação.',
-    providerDisabled:
-      'O login por e-mail/senha ainda não está ativado no Firebase. Use o login com Google ou ative o provedor no Firebase Console.',
-    invalidCredentials: 'E-mail ou senha incorretos.',
-    emailInUse: 'Este e-mail já está cadastrado.',
-    googleCancelled: 'Login com Google cancelado.',
-    setupTipTitle: 'Configuração no Firebase Console (E-mail/Senha):',
-    setupTipPrefix: 'Abra Authentication → Sign-in method no projeto',
-    setupTipSuffix: 'e ative o provedor de E-mail/Senha.',
+    mobilePwaTipTitle: 'App instalado no celular (PWA):',
+    mobilePwaTipBody:
+      'Em alguns celulares, o app instalado na tela inicial bloqueia o pop-up ou cookies do Google. Abra o link no Chrome/Safari ou entre com e-mail e senha direto aqui.',
+    inAppBrowserTipTitle: 'Navegador interno detectado:',
+    inAppBrowserTipBody:
+      'O Google bloqueia login dentro de navegadores internos (WhatsApp, Instagram, etc.). Copie o link e abra no Chrome ou Safari.',
+    copyLinkBtn: 'Copiar link para abrir no navegador',
+    copiedLinkBtn: 'Link copiado',
     orDivider: 'ou',
     heroAlt: 'Estúdio minimalista de treinamento personalizado com barras e argolas',
     trainerPlaceholder: 'Força e Condicionamento',
@@ -106,6 +105,8 @@ export const AuthScreen: React.FC = () => {
     requestPasswordReset,
     enterPreviewMode,
     quotaExceeded,
+    authError,
+    clearAuthError,
   } = useApp();
 
   const [mode, setMode] = useState<AuthMode>('login');
@@ -117,17 +118,58 @@ export const AuthScreen: React.FC = () => {
   const [specialtyOrGoal, setSpecialtyOrGoal] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState(false);
+  const [submittingMethod, setSubmittingMethod] = useState<'email' | 'google' | null>(null);
+  const submitting = submittingMethod !== null;
   const [imgFailed, setImgFailed] = useState(false);
-  const [showProviderSetupTip, setShowProviderSetupTip] = useState(false);
+  const [setupHint, setSetupHint] = useState<AuthSetupHint>(null);
+  const [copiedLink, setCopiedLink] = useState(false);
 
   const copy = AUTH_EXTRA_COPY[language];
+  const runtimeContext = useMemo(() => detectAuthRuntimeContext(), []);
+
+  useEffect(() => {
+    if (!authError) return;
+    const formatted = formatFirebaseAuthError(authError, language, runtimeContext, 'google');
+    setError(formatted.message);
+    setSetupHint(formatted.setupHint);
+  }, [authError, language, runtimeContext]);
+
+  const handleCopyCurrentUrl = async () => {
+    if (typeof window === 'undefined') return;
+    const url = window.location.href;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(url);
+      } else {
+        throw new Error('Clipboard API unavailable');
+      }
+      setCopiedLink(true);
+      window.setTimeout(() => setCopiedLink(false), 2500);
+    } catch {
+      try {
+        const textarea = document.createElement('textarea');
+        textarea.value = url;
+        textarea.setAttribute('readonly', '');
+        textarea.style.position = 'fixed';
+        textarea.style.opacity = '0';
+        document.body.appendChild(textarea);
+        textarea.select();
+        document.execCommand('copy');
+        document.body.removeChild(textarea);
+        setCopiedLink(true);
+        window.setTimeout(() => setCopiedLink(false), 2500);
+      } catch {
+        // ignore clipboard errors on restricted browsers
+      }
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     setInfoMessage(null);
-    setShowProviderSetupTip(false);
+    setSetupHint(null);
+    clearAuthError();
 
     if (!isValidEmail(email)) {
       setError(copy.invalidEmail);
@@ -135,14 +177,16 @@ export const AuthScreen: React.FC = () => {
     }
 
     if (mode === 'reset') {
-      setSubmitting(true);
+      setSubmittingMethod('email');
       try {
         await requestPasswordReset(email);
         setInfoMessage(t.auth.resetSent);
       } catch (err: unknown) {
-        setError(err instanceof Error ? err.message : copy.resetFailed);
+        const formatted = formatFirebaseAuthError(err, language, runtimeContext, 'email');
+        setError(formatted.message || copy.resetFailed);
+        setSetupHint(formatted.setupHint);
       } finally {
-        setSubmitting(false);
+        setSubmittingMethod(null);
       }
       return;
     }
@@ -163,7 +207,7 @@ export const AuthScreen: React.FC = () => {
       }
     }
 
-    setSubmitting(true);
+    setSubmittingMethod('email');
     try {
       if (mode === 'login') {
         await loginWithEmail(email, password);
@@ -178,46 +222,35 @@ export const AuthScreen: React.FC = () => {
         });
       }
     } catch (err: unknown) {
-      if (isFirestoreQuotaError(err)) {
-        setError(getQuotaExceededMessage(language));
-        return;
-      }
-      const msg = err instanceof Error ? err.message : copy.authFailed;
-      if (msg.includes('operation-not-allowed')) {
-        setShowProviderSetupTip(true);
-        setError(copy.providerDisabled);
-      } else if (msg.includes('invalid-credential') || msg.includes('wrong-password')) {
-        setError(copy.invalidCredentials);
-      } else if (msg.includes('email-already-in-use')) {
-        setError(copy.emailInUse);
-      } else {
-        setError(msg);
-      }
+      const formatted = formatFirebaseAuthError(err, language, runtimeContext, 'email');
+      setError(formatted.message);
+      setSetupHint(formatted.setupHint);
     } finally {
-      setSubmitting(false);
+      setSubmittingMethod(null);
     }
   };
 
   const handleGoogleSignIn = async () => {
     setError(null);
-    setSubmitting(true);
+    setInfoMessage(null);
+    setSetupHint(null);
+    clearAuthError();
+    setSubmittingMethod('google');
     try {
       await loginWithGoogle(role);
     } catch (err: unknown) {
-      if (isFirestoreQuotaError(err)) {
-        setError(getQuotaExceededMessage(language));
-      } else {
-        setError(err instanceof Error ? err.message : copy.googleCancelled);
-      }
+      const formatted = formatFirebaseAuthError(err, language, runtimeContext, 'google');
+      setError(formatted.message);
+      setSetupHint(formatted.setupHint);
     } finally {
-      setSubmitting(false);
+      setSubmittingMethod(null);
     }
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex flex-col">
+    <div className="min-h-[100dvh] bg-slate-50 dark:bg-slate-950 flex flex-col">
       <header className="w-full border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
-        <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between gap-4">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-4">
           <span className="text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0">
             {t.brand}
           </span>
@@ -279,9 +312,9 @@ export const AuthScreen: React.FC = () => {
         </div>
       )}
 
-      <main className="flex-1 max-w-7xl w-full mx-auto px-6 py-10 grid grid-cols-1 lg:grid-cols-12 gap-10 items-stretch">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-10 grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-10 items-stretch">
         <section className="lg:col-span-6 flex flex-col justify-center">
-          <div className="max-w-md w-full mx-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-8">
+          <div className="max-w-md w-full mx-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 sm:p-8">
             <div className="mb-6">
               <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
                 {mode === 'login'
@@ -301,8 +334,9 @@ export const AuthScreen: React.FC = () => {
                 <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
                   <button
                     type="button"
+                    disabled={submitting}
                     onClick={() => setRole('trainer')}
-                    className={`px-3 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                    className={`px-3 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap disabled:opacity-70 ${
                       role === 'trainer'
                         ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 shadow-sm'
                         : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
@@ -312,8 +346,9 @@ export const AuthScreen: React.FC = () => {
                   </button>
                   <button
                     type="button"
+                    disabled={submitting}
                     onClick={() => setRole('athlete')}
-                    className={`px-3 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                    className={`px-3 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap disabled:opacity-70 ${
                       role === 'athlete'
                         ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 shadow-sm'
                         : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
@@ -429,17 +464,31 @@ export const AuthScreen: React.FC = () => {
                 </div>
               )}
 
-              {showProviderSetupTip && (
+              {(setupHint === 'mobile_pwa_auth' || setupHint === 'in_app_browser') && (
                 <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900/70 text-xs text-amber-900 dark:text-amber-200 leading-relaxed">
                   <p className="font-semibold flex items-center gap-1.5">
-                    <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
-                    {copy.setupTipTitle}
+                    <Smartphone className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    {setupHint === 'in_app_browser'
+                      ? copy.inAppBrowserTipTitle
+                      : copy.mobilePwaTipTitle}
                   </p>
-                  <p className="mt-1">
-                    {copy.setupTipPrefix}{' '}
-                    <span className="font-mono-tabular">{firebaseConfig.projectId}</span>{' '}
-                    {copy.setupTipSuffix}
+                  <p className="mt-1 break-words">
+                    {setupHint === 'in_app_browser'
+                      ? copy.inAppBrowserTipBody
+                      : copy.mobilePwaTipBody}
                   </p>
+                  <button
+                    type="button"
+                    onClick={handleCopyCurrentUrl}
+                    className="mt-2.5 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-amber-100 dark:bg-amber-900/50 hover:bg-amber-200 dark:hover:bg-amber-900 text-amber-950 dark:text-amber-100 font-medium transition-colors"
+                  >
+                    {copiedLink ? (
+                      <Check className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    )}
+                    <span>{copiedLink ? copy.copiedLinkBtn : copy.copyLinkBtn}</span>
+                  </button>
                 </div>
               )}
 
@@ -453,16 +502,26 @@ export const AuthScreen: React.FC = () => {
               <button
                 type="submit"
                 disabled={submitting}
+                aria-busy={submittingMethod === 'email'}
                 className="w-full py-2.5 px-4 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-sm font-semibold rounded-lg transition-colors flex items-center justify-center gap-2"
               >
-                <span>
-                  {mode === 'login'
-                    ? t.auth.loginAction
-                    : mode === 'register'
-                    ? t.auth.registerAction
-                    : t.auth.resetAction}
-                </span>
-                <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                {submittingMethod === 'email' ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                    <span>{mode === 'login' ? t.auth.signingInStatus : t.common.loading}</span>
+                  </>
+                ) : (
+                  <>
+                    <span>
+                      {mode === 'login'
+                        ? t.auth.loginAction
+                        : mode === 'register'
+                        ? t.auth.registerAction
+                        : t.auth.resetAction}
+                    </span>
+                    <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                  </>
+                )}
               </button>
             </form>
 
@@ -478,9 +537,37 @@ export const AuthScreen: React.FC = () => {
                   type="button"
                   onClick={handleGoogleSignIn}
                   disabled={submitting}
-                  className="w-full py-2.5 px-4 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-sm font-medium rounded-lg transition-colors"
+                  aria-busy={submittingMethod === 'google'}
+                  className="w-full py-2.5 px-4 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-60 text-slate-800 dark:text-slate-100 text-sm font-medium rounded-lg transition-colors flex items-center justify-center gap-2.5"
                 >
-                  {t.auth.googleAction}
+                  {submittingMethod === 'google' ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                      <span>{t.auth.signingInStatus}</span>
+                    </>
+                  ) : (
+                    <>
+                      <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                        <path
+                          fill="#4285F4"
+                          d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+                        />
+                        <path
+                          fill="#34A853"
+                          d="M12 24c3.3 0 6.08-1.09 8.1-2.96l-3.88-3.05c-1.08.72-2.46 1.15-4.22 1.15-3.24 0-5.99-2.19-6.97-5.14H1.01v3.14C3.03 21.14 7.21 24 12 24Z"
+                        />
+                        <path
+                          fill="#FBBC05"
+                          d="M5.03 14c-.25-.72-.39-1.5-.39-2.3s.14-1.58.39-2.3V6.26H1.01A11.98 11.98 0 0 0 0 11.7c0 1.93.46 3.76 1.01 5.44L5.03 14Z"
+                        />
+                        <path
+                          fill="#EA4335"
+                          d="M12 4.75c1.8 0 3.41.62 4.68 1.84l3.51-3.51C18.07 1.19 15.3 0 12 0 7.21 0 3.03 2.86 1.01 6.86L5.03 10c.98-2.95 3.73-5.25 6.97-5.25Z"
+                        />
+                      </svg>
+                      <span>{t.auth.googleAction}</span>
+                    </>
+                  )}
                 </button>
               </>
             )}
@@ -492,6 +579,7 @@ export const AuthScreen: React.FC = () => {
                   onClick={() => {
                     setMode('register');
                     setError(null);
+                    setSetupHint(null);
                   }}
                   className="text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100"
                 >
@@ -503,6 +591,7 @@ export const AuthScreen: React.FC = () => {
                   onClick={() => {
                     setMode('login');
                     setError(null);
+                    setSetupHint(null);
                   }}
                   className="text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100"
                 >
@@ -513,25 +602,25 @@ export const AuthScreen: React.FC = () => {
 
             <div className="mt-6 pt-5 border-t border-slate-100 dark:border-slate-800">
               <p className="text-xs text-slate-500 dark:text-slate-400 mb-2.5">{t.auth.previewCta}</p>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
                   onClick={() => enterPreviewMode('trainer')}
-                  className="px-2.5 py-2 text-xs font-medium bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 rounded-lg transition-colors whitespace-nowrap"
+                  className="flex-1 min-w-fit px-3 py-2 text-xs font-medium bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 rounded-lg transition-colors whitespace-nowrap text-center"
                 >
                   {t.auth.previewTrainer}
                 </button>
                 <button
                   type="button"
                   onClick={() => enterPreviewMode('athlete')}
-                  className="px-2.5 py-2 text-xs font-medium bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 rounded-lg transition-colors whitespace-nowrap"
+                  className="flex-1 min-w-fit px-3 py-2 text-xs font-medium bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 rounded-lg transition-colors whitespace-nowrap text-center"
                 >
                   {t.auth.previewAthlete}
                 </button>
                 <button
                   type="button"
                   onClick={() => enterPreviewMode('admin')}
-                  className="px-2.5 py-2 text-xs font-medium bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 rounded-lg transition-colors whitespace-nowrap"
+                  className="flex-1 min-w-fit px-3 py-2 text-xs font-medium bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 rounded-lg transition-colors whitespace-nowrap text-center"
                 >
                   {t.auth.previewAdmin}
                 </button>
@@ -541,7 +630,7 @@ export const AuthScreen: React.FC = () => {
         </section>
 
         <section className="lg:col-span-6 flex items-stretch">
-          <div className="relative w-full rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-900 min-h-[440px]">
+          <div className="relative w-full rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-900 min-h-[300px] lg:min-h-[440px]">
             {!imgFailed ? (
               <img
                 src={heroStudioImg}

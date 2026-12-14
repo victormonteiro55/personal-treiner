@@ -255,7 +255,7 @@ function mapChatAttachment(raw: unknown): ChatAttachment | undefined {
   const sizeBytes = Number(obj.sizeBytes ?? 0);
   const hasValidChunkSource = Boolean(mediaId && chunkCount);
   if (
-    (kind !== 'image' && kind !== 'pdf' && kind !== 'video') ||
+    (kind !== 'image' && kind !== 'pdf' && kind !== 'video' && kind !== 'audio') ||
     (!url && !hasValidChunkSource) ||
     !fileName ||
     !mimeType ||

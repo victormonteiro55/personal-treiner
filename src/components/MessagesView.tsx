@@ -10,8 +10,11 @@ import {
   Image as ImageIcon,
   MessageCircle,
   MessageSquarePlus,
+  Mic,
+  Paperclip,
   Search,
   Send,
+  Square,
   Trash2,
   Video,
   X,
@@ -29,10 +32,14 @@ import type {
 import { getIntlLocale } from '../utils/date';
 import { formatFirestoreErrorMessage } from '../utils/firestoreErrors';
 import {
+  AUDIO_RECORDING_MAX_SECONDS,
+  type AudioRecordingFormat,
   buildMessageRenderList,
+  buildRecordedAudioFileName,
   canDeleteMessageForEveryone,
   filterConversationsAndContacts,
   filterVisibleMessages,
+  formatAudioDuration,
   formatChatListTime,
   formatDeletedMessagePreview,
   formatFileSize,
@@ -41,6 +48,9 @@ import {
   getInitials,
   isDirectAttachmentUrl,
   isSafeAttachmentUrl,
+  mapMicrophoneErrorCode,
+  normalizeRecordedAudioMime,
+  pickSupportedAudioRecordingMime,
   validateChatMediaFile,
 } from '../utils/messaging';
 
@@ -53,6 +63,7 @@ const MESSAGES_EXTRA_COPY: Record<
     deleteError: string;
     closeErrorAria: string;
     clearSearchAria: string;
+    attachFileMenuAria: string;
   }
 > = {
   de: {
@@ -62,6 +73,7 @@ const MESSAGES_EXTRA_COPY: Record<
     deleteError: 'Nachricht konnte nicht gelöscht werden.',
     closeErrorAria: 'Fehlermeldung schließen',
     clearSearchAria: 'Suche leeren',
+    attachFileMenuAria: 'Datei anhängen',
   },
   en: {
     openChatError: 'Could not open conversation. Please check your permissions.',
@@ -70,6 +82,7 @@ const MESSAGES_EXTRA_COPY: Record<
     deleteError: 'Could not delete message.',
     closeErrorAria: 'Close error message',
     clearSearchAria: 'Clear search',
+    attachFileMenuAria: 'Attach file',
   },
   pt: {
     openChatError: 'Não foi possível abrir a conversa. Verifique suas permissões.',
@@ -78,6 +91,7 @@ const MESSAGES_EXTRA_COPY: Record<
     deleteError: 'Não foi possível apagar a mensagem.',
     closeErrorAria: 'Fechar mensagem de erro',
     clearSearchAria: 'Limpar busca',
+    attachFileMenuAria: 'Anexar arquivo',
   },
 };
 
@@ -126,6 +140,7 @@ const CHAT_WALLPAPER_DARK: React.CSSProperties = {
 interface ChatAttachmentContentProps {
   conversationId: string;
   attachment: ChatAttachment;
+  audioLabel: string;
   loadingLabel: string;
   retryLabel: string;
   openFileLabel: string;
@@ -136,6 +151,7 @@ interface ChatAttachmentContentProps {
 const ChatAttachmentContent: React.FC<ChatAttachmentContentProps> = ({
   conversationId,
   attachment,
+  audioLabel,
   loadingLabel,
   retryLabel,
   openFileLabel,
@@ -248,6 +264,30 @@ const ChatAttachmentContent: React.FC<ChatAttachmentContentProps> = ({
     );
   }
 
+  if (attachment.kind === 'audio') {
+    return (
+      <div className="space-y-1.5 min-w-[220px] sm:min-w-[260px] max-w-[320px]">
+        <div className="flex items-center gap-2 rounded-xl bg-white/80 dark:bg-slate-900/75 border border-black/10 dark:border-white/10 px-2.5 py-2">
+          <div className="w-8 h-8 rounded-full bg-emerald-600 text-white flex items-center justify-center shrink-0">
+            <Mic className="w-4 h-4" aria-hidden="true" />
+          </div>
+          <audio
+            src={resolvedUrl}
+            controls
+            preload="metadata"
+            aria-label={attachment.fileName}
+            onLoadedMetadata={onMediaLoaded}
+            className="w-full h-8 min-w-[160px]"
+          />
+        </div>
+        <p className="text-[11px] text-slate-600 dark:text-slate-300/90 flex items-center justify-between gap-2 px-0.5">
+          <span className="truncate">{audioLabel}</span>
+          <span className="font-mono-tabular shrink-0">{formatFileSize(attachment.sizeBytes)}</span>
+        </p>
+      </div>
+    );
+  }
+
   return (
     <a
       href={resolvedUrl}
@@ -311,12 +351,55 @@ export const MessagesView: React.FC = () => {
     previewUrl: string | null;
   } | null>(null);
   const [lightboxImage, setLightboxImage] = useState<(ChatAttachment & { url: string }) | null>(null);
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [mobileAttachMenuOpen, setMobileAttachMenuOpen] = useState(false);
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const attachMenuRef = useRef<HTMLDivElement | null>(null);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
   const pdfInputRef = useRef<HTMLInputElement | null>(null);
   const videoInputRef = useRef<HTMLInputElement | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const recordedChunksRef = useRef<Blob[]>([]);
+  const recordActionRef = useRef<'discard' | 'stage' | 'send'>('stage');
+  const recordingTimerRef = useRef<number | null>(null);
+  const recordingMimeRef = useRef<AudioRecordingFormat>({
+    uploadMimeType: 'audio/webm',
+    extension: 'weba',
+  });
+  const sendRecordedAudioRef = useRef<(file: File) => Promise<void>>(async () => {});
+
+  const stopRecordingHardware = () => {
+    if (recordingTimerRef.current !== null) {
+      window.clearInterval(recordingTimerRef.current);
+      recordingTimerRef.current = null;
+    }
+    if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach((track) => track.stop());
+      mediaStreamRef.current = null;
+    }
+  };
+
+  const abortActiveRecording = () => {
+    recordActionRef.current = 'discard';
+    const recorder = mediaRecorderRef.current;
+    if (recorder && recorder.state !== 'inactive') {
+      try {
+        recorder.stop();
+      } catch {
+        stopRecordingHardware();
+      }
+    } else {
+      stopRecordingHardware();
+    }
+    mediaRecorderRef.current = null;
+    recordedChunksRef.current = [];
+    setIsRecording(false);
+    setRecordingSeconds(0);
+  };
 
   const clearPendingAttachment = () => {
     setPendingAttachment((prev) => {
@@ -330,12 +413,41 @@ export const MessagesView: React.FC = () => {
     if (videoInputRef.current) videoInputRef.current.value = '';
   };
 
-  // Clear draft attachment and pending delete modal when switching conversations
+  // Clear draft attachment, active recording, attach menu, and pending delete modal when switching conversations
   useEffect(() => {
+    abortActiveRecording();
     clearPendingAttachment();
+    setMobileAttachMenuOpen(false);
     setUploadProgress(null);
     setDeleteTargetMsg(null);
   }, [activeConversationId]);
+
+  useEffect(() => {
+    return () => {
+      abortActiveRecording();
+    };
+  }, []);
+
+  // Close mobile attachment popover on outside click or Escape
+  useEffect(() => {
+    if (!mobileAttachMenuOpen) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      if (attachMenuRef.current && !attachMenuRef.current.contains(event.target as Node)) {
+        setMobileAttachMenuOpen(false);
+      }
+    };
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setMobileAttachMenuOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', handlePointerDown);
+    window.addEventListener('keydown', handleEscape);
+    return () => {
+      window.removeEventListener('mousedown', handlePointerDown);
+      window.removeEventListener('keydown', handleEscape);
+    };
+  }, [mobileAttachMenuOpen]);
 
   // Close image lightbox or delete confirmation modal with Escape key
   useEffect(() => {
@@ -518,7 +630,9 @@ export const MessagesView: React.FC = () => {
         URL.revokeObjectURL(prev.previewUrl);
       }
       const previewUrl =
-        result.kind === 'image' || result.kind === 'video' ? URL.createObjectURL(file) : null;
+        result.kind === 'image' || result.kind === 'video' || result.kind === 'audio'
+          ? URL.createObjectURL(file)
+          : null;
       return {
         file,
         kind: result.kind,
@@ -528,6 +642,191 @@ export const MessagesView: React.FC = () => {
       };
     });
     window.setTimeout(() => inputRef.current?.focus(), 40);
+  };
+
+  const stageValidatedAudioFile = (file: File) => {
+    const result = validateChatMediaFile(file, 'audio');
+    if (!result.ok) {
+      if (result.errorCode === 'too_large') {
+        setChatError(t.messages.fileTooLarge);
+      } else if (result.errorCode === 'empty') {
+        setChatError(t.messages.recordingEmpty);
+      } else {
+        setChatError(t.messages.invalidFileType);
+      }
+      return;
+    }
+
+    setPendingAttachment((prev) => {
+      if (prev?.previewUrl) {
+        URL.revokeObjectURL(prev.previewUrl);
+      }
+      return {
+        file,
+        kind: 'audio',
+        safeFileName: result.safeFileName,
+        sizeBytes: result.sizeBytes,
+        previewUrl: URL.createObjectURL(file),
+      };
+    });
+  };
+
+  const handleSendRecordedAudio = async (file: File) => {
+    if (!activeConversation || sending) return;
+    const result = validateChatMediaFile(file, 'audio');
+    if (!result.ok) {
+      setChatError(
+        result.errorCode === 'too_large' ? t.messages.fileTooLarge : t.messages.recordingEmpty
+      );
+      return;
+    }
+    setSending(true);
+    setUploadProgress(5);
+    setChatError(null);
+    try {
+      await sendMessage({
+        text: draftMessage,
+        file,
+        expectedKind: 'audio',
+        onUploadProgress: (pct) => setUploadProgress(pct),
+      });
+      setDraftMessage('');
+      clearPendingAttachment();
+      inputRef.current?.focus();
+    } catch (err) {
+      if (err instanceof Error && err.message.includes('too_large')) {
+        setChatError(t.messages.fileTooLarge);
+      } else if (err instanceof Error && err.message.includes('invalid_type')) {
+        setChatError(t.messages.invalidFileType);
+      } else {
+        setChatError(formatFirestoreErrorMessage(err, language, copy.sendError));
+      }
+    } finally {
+      setSending(false);
+      setUploadProgress(null);
+    }
+  };
+
+  sendRecordedAudioRef.current = handleSendRecordedAudio;
+
+  const handleStartAudioRecording = async () => {
+    if (isRecording || sending || !activeConversation) return;
+    setMobileAttachMenuOpen(false);
+    setChatError(null);
+
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.mediaDevices ||
+      typeof navigator.mediaDevices.getUserMedia !== 'function' ||
+      typeof MediaRecorder === 'undefined'
+    ) {
+      setChatError(t.messages.micNotSupported);
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const format = pickSupportedAudioRecordingMime((mime) => MediaRecorder.isTypeSupported(mime));
+      recordingMimeRef.current = format;
+
+      const recorder = format.recorderMimeType
+        ? new MediaRecorder(stream, { mimeType: format.recorderMimeType })
+        : new MediaRecorder(stream);
+
+      mediaStreamRef.current = stream;
+      mediaRecorderRef.current = recorder;
+      recordedChunksRef.current = [];
+      recordActionRef.current = 'stage';
+
+      recorder.ondataavailable = (event) => {
+        if (event.data && event.data.size > 0) {
+          recordedChunksRef.current.push(event.data);
+        }
+      };
+
+      recorder.onerror = () => {
+        stopRecordingHardware();
+        mediaRecorderRef.current = null;
+        recordedChunksRef.current = [];
+        setIsRecording(false);
+        setRecordingSeconds(0);
+        setChatError(t.messages.micNoDevice);
+      };
+
+      recorder.onstop = () => {
+        const action = recordActionRef.current;
+        stopRecordingHardware();
+        mediaRecorderRef.current = null;
+        setIsRecording(false);
+        setRecordingSeconds(0);
+
+        if (action === 'discard') {
+          recordedChunksRef.current = [];
+          return;
+        }
+
+        const normalized = normalizeRecordedAudioMime(
+          recorder.mimeType || recordingMimeRef.current.uploadMimeType,
+          recordingMimeRef.current.uploadMimeType
+        );
+        const audioBlob = new Blob(recordedChunksRef.current, { type: normalized.uploadMimeType });
+        recordedChunksRef.current = [];
+
+        if (audioBlob.size <= 0) {
+          setChatError(t.messages.recordingEmpty);
+          return;
+        }
+
+        const fileName = buildRecordedAudioFileName(normalized.uploadMimeType, Date.now());
+        const audioFile = new File([audioBlob], fileName, { type: normalized.uploadMimeType });
+
+        if (action === 'send') {
+          void sendRecordedAudioRef.current(audioFile);
+        } else {
+          stageValidatedAudioFile(audioFile);
+        }
+      };
+
+      recorder.start(250);
+      setIsRecording(true);
+      setRecordingSeconds(0);
+
+      recordingTimerRef.current = window.setInterval(() => {
+        setRecordingSeconds((prev) => {
+          const next = prev + 1;
+          if (next >= AUDIO_RECORDING_MAX_SECONDS) {
+            recordActionRef.current = 'stage';
+            if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+              mediaRecorderRef.current.stop();
+            }
+            return AUDIO_RECORDING_MAX_SECONDS;
+          }
+          return next;
+        });
+      }, 1000);
+    } catch (err) {
+      stopRecordingHardware();
+      setIsRecording(false);
+      setRecordingSeconds(0);
+      const code = mapMicrophoneErrorCode(err);
+      if (code === 'permission_denied') {
+        setChatError(t.messages.micPermissionDenied);
+      } else if (code === 'no_device') {
+        setChatError(t.messages.micNoDevice);
+      } else {
+        setChatError(t.messages.micNotSupported);
+      }
+    }
+  };
+
+  const handleFinishAudioRecording = (action: 'stage' | 'send') => {
+    const recorder = mediaRecorderRef.current;
+    if (!recorder || recorder.state === 'inactive') {
+      abortActiveRecording();
+      return;
+    }
+    recordActionRef.current = action;
+    recorder.stop();
   };
 
   const handleSend = async (e: React.FormEvent) => {
@@ -592,11 +891,11 @@ export const MessagesView: React.FC = () => {
   const activePeerDir = activePeerId ? directoryByUid.get(activePeerId) : undefined;
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-2.5 lg:space-y-3 flex-1 min-h-0 flex flex-col lg:block">
       {chatError && (
         <div
           role="alert"
-          className="px-4 py-2.5 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 rounded-lg text-xs text-rose-700 dark:text-rose-300 flex items-center justify-between gap-3"
+          className="shrink-0 px-4 py-2.5 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 rounded-lg text-xs text-rose-700 dark:text-rose-300 flex items-center justify-between gap-3"
         >
           <span>{chatError}</span>
           <button
@@ -611,13 +910,13 @@ export const MessagesView: React.FC = () => {
       )}
 
       {/* Telegram / WhatsApp Split Messenger Frame */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden flex flex-col md:flex-row h-[calc(100vh-12rem)] min-h-[420px] md:min-h-[540px] max-h-[820px]">
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden flex flex-col md:flex-row flex-1 min-h-0 lg:flex-none lg:h-[calc(100vh-12rem)] lg:min-h-[540px] lg:max-h-[820px]">
         {/* Left Sidebar: Telegram-style Search + Chats & Click-to-Chat Contacts */}
         <aside
           aria-label={t.messages.conversations}
           className={`${
             activeConversation ? 'hidden md:flex' : 'flex'
-          } w-full md:w-[340px] lg:w-[360px] shrink-0 border-b md:border-b-0 md:border-r border-slate-200 dark:border-slate-800 flex-col bg-white dark:bg-slate-900 h-full`}
+          } w-full md:w-[340px] lg:w-[360px] shrink-0 border-b md:border-b-0 md:border-r border-slate-200 dark:border-slate-800 flex-col bg-white dark:bg-slate-900 flex-1 min-h-0 md:flex-none md:h-full`}
         >
           {/* Sticky Search Header */}
           <form onSubmit={handleSearchSubmit} noValidate className="p-3 border-b border-slate-100 dark:border-slate-800 shrink-0">
@@ -827,7 +1126,7 @@ export const MessagesView: React.FC = () => {
           aria-label={activePeerName || t.messages.title}
           className={`${
             activeConversation ? 'flex' : 'hidden md:flex'
-          } flex-1 flex-col h-full min-w-0`}
+          } flex-1 flex-col h-full min-h-0 min-w-0`}
         >
           {activeConversation && activePeerId ? (
             <>
@@ -954,6 +1253,7 @@ export const MessagesView: React.FC = () => {
                                           <ChatAttachmentContent
                                             conversationId={activeConversation.id}
                                             attachment={msg.attachment}
+                                            audioLabel={t.messages.attachAudio}
                                             loadingLabel={t.messages.loadingAttachment}
                                             retryLabel={t.messages.retryAttachment}
                                             openFileLabel={t.messages.openFile}
@@ -1017,13 +1317,17 @@ export const MessagesView: React.FC = () => {
                         <div className="w-11 h-11 rounded-md bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 flex items-center justify-center shrink-0">
                           <Video className="w-5 h-5" aria-hidden="true" />
                         </div>
+                      ) : pendingAttachment.kind === 'audio' ? (
+                        <div className="w-11 h-11 rounded-full bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 flex items-center justify-center shrink-0">
+                          <Mic className="w-5 h-5" aria-hidden="true" />
+                        </div>
                       ) : (
                         <div className="w-11 h-11 rounded-md bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-900/60 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
                           <FileText className="w-5 h-5" aria-hidden="true" />
                         </div>
                       )}
 
-                      <div className="min-w-0">
+                      <div className="min-w-0 flex-1">
                         <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
                           {pendingAttachment.safeFileName}
                         </p>
@@ -1032,12 +1336,23 @@ export const MessagesView: React.FC = () => {
                             ? t.messages.attachPhoto
                             : pendingAttachment.kind === 'video'
                               ? t.messages.attachVideo
-                              : t.messages.attachPdf}{' '}
+                              : pendingAttachment.kind === 'audio'
+                                ? t.messages.attachAudio
+                                : t.messages.attachPdf}{' '}
                           · {formatFileSize(pendingAttachment.sizeBytes)}
                           {sending && uploadProgress !== null
                             ? ` · ${t.messages.uploadingAttachment} ${uploadProgress}%`
                             : ''}
                         </p>
+                        {pendingAttachment.kind === 'audio' && pendingAttachment.previewUrl && (
+                          <audio
+                            src={pendingAttachment.previewUrl}
+                            controls
+                            preload="metadata"
+                            aria-label={pendingAttachment.safeFileName}
+                            className="mt-1.5 h-8 w-full max-w-[260px]"
+                          />
+                        )}
                       </div>
                     </div>
 
@@ -1092,62 +1407,197 @@ export const MessagesView: React.FC = () => {
                   className="hidden"
                 />
 
-                <div className="flex items-center gap-1 shrink-0">
-                  <button
-                    type="button"
-                    disabled={sending}
-                    onClick={() => photoInputRef.current?.click()}
-                    aria-label={t.messages.attachPhoto}
-                    title={t.messages.attachPhoto}
-                    className="h-10 px-2 sm:px-2.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-emerald-500 hover:text-emerald-700 dark:hover:text-emerald-400 disabled:opacity-50 flex items-center gap-1.5 text-xs font-medium whitespace-nowrap transition-colors"
-                  >
-                    <ImageIcon className="w-4 h-4 shrink-0" aria-hidden="true" />
-                    <span className="hidden lg:inline">{t.messages.attachPhoto}</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={sending}
-                    onClick={() => pdfInputRef.current?.click()}
-                    aria-label={t.messages.attachPdf}
-                    title={t.messages.attachPdf}
-                    className="h-10 px-2 sm:px-2.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-emerald-500 hover:text-emerald-700 dark:hover:text-emerald-400 disabled:opacity-50 flex items-center gap-1.5 text-xs font-medium whitespace-nowrap transition-colors"
-                  >
-                    <FileText className="w-4 h-4 shrink-0" aria-hidden="true" />
-                    <span className="hidden lg:inline">{t.messages.attachPdf}</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={sending}
-                    onClick={() => videoInputRef.current?.click()}
-                    aria-label={t.messages.attachVideo}
-                    title={t.messages.attachVideo}
-                    className="h-10 px-2 sm:px-2.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-emerald-500 hover:text-emerald-700 dark:hover:text-emerald-400 disabled:opacity-50 flex items-center gap-1.5 text-xs font-medium whitespace-nowrap transition-colors"
-                  >
-                    <Video className="w-4 h-4 shrink-0" aria-hidden="true" />
-                    <span className="hidden lg:inline">{t.messages.attachVideo}</span>
-                  </button>
-                </div>
+                {isRecording ? (
+                  <>
+                    <button
+                      type="button"
+                      data-testid="chat-cancel-audio"
+                      onClick={abortActiveRecording}
+                      aria-label={t.messages.cancelRecording}
+                      title={t.messages.cancelRecording}
+                      className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-rose-600 dark:text-rose-400 hover:border-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 flex items-center justify-center shrink-0 transition-colors"
+                    >
+                      <Trash2 className="w-4 h-4" aria-hidden="true" />
+                    </button>
 
-                <label htmlFor="chat-input" className="sr-only">
-                  {t.messages.typeMessage}
-                </label>
-                <input
-                  ref={inputRef}
-                  id="chat-input"
-                  type="text"
-                  value={draftMessage}
-                  onChange={(e) => setDraftMessage(e.target.value)}
-                  placeholder={t.messages.typeMessage}
-                  className="flex-1 min-w-0 bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-full px-3.5 sm:px-4 py-2.5 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
-                />
-                <button
-                  type="submit"
-                  disabled={sending || (!draftMessage.trim() && !pendingAttachment)}
-                  aria-label={t.messages.send}
-                  className="w-10 h-10 rounded-full bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 dark:disabled:bg-slate-700 text-white flex items-center justify-center shrink-0 transition-colors"
-                >
-                  <Send className="w-4 h-4" aria-hidden="true" />
-                </button>
+                    <div
+                      data-testid="chat-recording-indicator"
+                      className="flex-1 min-w-0 flex items-center justify-between gap-2 bg-white dark:bg-slate-950 border border-rose-300 dark:border-rose-800/80 rounded-full px-3.5 sm:px-4 py-2"
+                    >
+                      <span className="flex items-center gap-2 text-xs sm:text-sm font-medium text-rose-700 dark:text-rose-300 truncate">
+                        <span className="w-2.5 h-2.5 rounded-full bg-rose-600 animate-pulse shrink-0" />
+                        <span className="truncate">{t.messages.recordingStatus}</span>
+                      </span>
+                      <span className="font-mono-tabular text-xs sm:text-sm font-semibold text-rose-600 dark:text-rose-400 shrink-0">
+                        {formatAudioDuration(recordingSeconds)}
+                      </span>
+                    </div>
+
+                    <button
+                      type="button"
+                      data-testid="chat-stop-audio"
+                      onClick={() => handleFinishAudioRecording('stage')}
+                      aria-label={t.messages.stopRecording}
+                      title={t.messages.stopRecording}
+                      className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-emerald-500 hover:text-emerald-700 dark:hover:text-emerald-400 flex items-center justify-center shrink-0 transition-colors"
+                    >
+                      <Square className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
+                    </button>
+
+                    <button
+                      type="button"
+                      data-testid="chat-send-audio"
+                      onClick={() => handleFinishAudioRecording('send')}
+                      aria-label={t.messages.sendAudio}
+                      title={t.messages.sendAudio}
+                      className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white flex items-center justify-center shrink-0 transition-colors"
+                    >
+                      <Send className="w-4 h-4" aria-hidden="true" />
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    {/* Mobile compact attachment popover (keeps input + mic + send roomy on 320px-390px screens) */}
+                    <div ref={attachMenuRef} className="relative sm:hidden shrink-0">
+                      <button
+                        type="button"
+                        data-testid="chat-attach-menu-toggle"
+                        disabled={sending}
+                        onClick={() => setMobileAttachMenuOpen((prev) => !prev)}
+                        aria-label={copy.attachFileMenuAria}
+                        aria-expanded={mobileAttachMenuOpen}
+                        aria-haspopup="menu"
+                        title={copy.attachFileMenuAria}
+                        className={`w-10 h-10 rounded-full border flex items-center justify-center transition-colors disabled:opacity-50 ${
+                          mobileAttachMenuOpen
+                            ? 'bg-emerald-600 border-emerald-600 text-white'
+                            : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-emerald-500 hover:text-emerald-700 dark:hover:text-emerald-400'
+                        }`}
+                      >
+                        <Paperclip className="w-4 h-4" aria-hidden="true" />
+                      </button>
+
+                      {mobileAttachMenuOpen && (
+                        <div
+                          role="menu"
+                          aria-label={copy.attachFileMenuAria}
+                          className="absolute bottom-full left-0 mb-2 w-40 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-lg py-1.5 z-30"
+                        >
+                          <button
+                            type="button"
+                            role="menuitem"
+                            disabled={sending}
+                            onClick={() => {
+                              setMobileAttachMenuOpen(false);
+                              photoInputRef.current?.click();
+                            }}
+                            className="w-full px-3.5 py-2 text-left text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 hover:text-emerald-700 dark:hover:text-emerald-300 flex items-center gap-2.5 transition-colors"
+                          >
+                            <ImageIcon className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true" />
+                            <span>{t.messages.attachPhoto}</span>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            disabled={sending}
+                            onClick={() => {
+                              setMobileAttachMenuOpen(false);
+                              pdfInputRef.current?.click();
+                            }}
+                            className="w-full px-3.5 py-2 text-left text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-rose-50 dark:hover:bg-rose-950/40 hover:text-rose-700 dark:hover:text-rose-300 flex items-center gap-2.5 transition-colors"
+                          >
+                            <FileText className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" aria-hidden="true" />
+                            <span>{t.messages.attachPdf}</span>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            disabled={sending}
+                            onClick={() => {
+                              setMobileAttachMenuOpen(false);
+                              videoInputRef.current?.click();
+                            }}
+                            className="w-full px-3.5 py-2 text-left text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 hover:text-emerald-700 dark:hover:text-emerald-300 flex items-center gap-2.5 transition-colors"
+                          >
+                            <Video className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true" />
+                            <span>{t.messages.attachVideo}</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Tablet/Desktop inline attachment buttons */}
+                    <div className="hidden sm:flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        disabled={sending}
+                        onClick={() => photoInputRef.current?.click()}
+                        aria-label={t.messages.attachPhoto}
+                        title={t.messages.attachPhoto}
+                        className="h-10 px-2.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-emerald-500 hover:text-emerald-700 dark:hover:text-emerald-400 disabled:opacity-50 flex items-center gap-1.5 text-xs font-medium whitespace-nowrap transition-colors"
+                      >
+                        <ImageIcon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                        <span className="hidden lg:inline">{t.messages.attachPhoto}</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={sending}
+                        onClick={() => pdfInputRef.current?.click()}
+                        aria-label={t.messages.attachPdf}
+                        title={t.messages.attachPdf}
+                        className="h-10 px-2.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-emerald-500 hover:text-emerald-700 dark:hover:text-emerald-400 disabled:opacity-50 flex items-center gap-1.5 text-xs font-medium whitespace-nowrap transition-colors"
+                      >
+                        <FileText className="w-4 h-4 shrink-0" aria-hidden="true" />
+                        <span className="hidden lg:inline">{t.messages.attachPdf}</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={sending}
+                        onClick={() => videoInputRef.current?.click()}
+                        aria-label={t.messages.attachVideo}
+                        title={t.messages.attachVideo}
+                        className="h-10 px-2.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-emerald-500 hover:text-emerald-700 dark:hover:text-emerald-400 disabled:opacity-50 flex items-center gap-1.5 text-xs font-medium whitespace-nowrap transition-colors"
+                      >
+                        <Video className="w-4 h-4 shrink-0" aria-hidden="true" />
+                        <span className="hidden lg:inline">{t.messages.attachVideo}</span>
+                      </button>
+                    </div>
+
+                    <label htmlFor="chat-input" className="sr-only">
+                      {t.messages.typeMessage}
+                    </label>
+                    <input
+                      ref={inputRef}
+                      id="chat-input"
+                      type="text"
+                      value={draftMessage}
+                      onChange={(e) => setDraftMessage(e.target.value)}
+                      placeholder={t.messages.typeMessage}
+                      className="flex-1 min-w-0 bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-full px-3.5 sm:px-4 py-2 sm:py-2.5 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
+                    />
+
+                    <button
+                      type="button"
+                      data-testid="chat-record-audio"
+                      disabled={sending}
+                      onClick={handleStartAudioRecording}
+                      aria-label={t.messages.recordAudio}
+                      title={t.messages.recordAudio}
+                      className="w-10 h-10 rounded-full bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/70 hover:border-emerald-400 disabled:opacity-50 flex items-center justify-center shrink-0 transition-colors"
+                    >
+                      <Mic className="w-4 h-4" aria-hidden="true" />
+                    </button>
+
+                    <button
+                      type="submit"
+                      disabled={sending || (!draftMessage.trim() && !pendingAttachment)}
+                      aria-label={t.messages.send}
+                      className="w-10 h-10 rounded-full bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 dark:disabled:bg-slate-700 text-white flex items-center justify-center shrink-0 transition-colors"
+                    >
+                      <Send className="w-4 h-4" aria-hidden="true" />
+                    </button>
+                  </>
+                )}
               </form>
             </>
           ) : (

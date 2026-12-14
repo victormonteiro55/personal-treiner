@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  ALLOWED_AUDIO_MIME_TYPES,
   ALLOWED_IMAGE_MIME_TYPES,
   ALLOWED_VIDEO_MIME_TYPES,
   buildStorageObjectPath,
@@ -54,6 +55,7 @@ test('storage.rules enforces authentication, admin verification, anti-traversal,
   assert.match(rules, /request\.resource\.contentType in \['image\/jpeg', 'image\/png', 'image\/webp'\]/);
   assert.match(rules, /request\.resource\.contentType == 'application\/pdf'/);
   assert.match(rules, /request\.resource\.contentType in \['video\/mp4', 'video\/webm', 'video\/quicktime'\]/);
+  assert.match(rules, /request\.resource\.contentType in \['audio\/webm', 'audio\/ogg', 'audio\/mp4', 'audio\/mpeg', 'audio\/wav'\]/);
   assert.match(rules, /5 \* 1024 \* 1024/);
   assert.match(rules, /10 \* 1024 \* 1024/);
   assert.match(rules, /15 \* 1024 \* 1024/);
@@ -180,6 +182,20 @@ function createStoragePolicyEvaluator(existingObjects: Record<string, StorageObj
         upload.size > 0 &&
         upload.size <= maxBytes &&
         (ALLOWED_VIDEO_MIME_TYPES as readonly string[]).includes(upload.contentType)
+    );
+
+  const isValidAudioUpload = (
+    fileName: string,
+    upload: StoragePolicyRequest['upload'],
+    maxBytes: number
+  ) =>
+    Boolean(
+      upload &&
+        isValidFileName(fileName) &&
+        /\.(weba|webm|ogg|oga|m4a|mp3|wav)$/i.test(fileName) &&
+        upload.size > 0 &&
+        upload.size <= maxBytes &&
+        (ALLOWED_AUDIO_MIME_TYPES as readonly string[]).includes(upload.contentType)
     );
 
   const hasValidMetadata = (
@@ -421,7 +437,8 @@ function createStoragePolicyEvaluator(existingObjects: Record<string, StorageObj
           const okMedia =
             isValidImageUpload(fileName, upload, STORAGE_LIMITS.CHAT_FILE_MAX_BYTES) ||
             isValidDocumentUpload(fileName, upload, STORAGE_LIMITS.CHAT_FILE_MAX_BYTES) ||
-            isValidVideoUpload(fileName, upload, STORAGE_LIMITS.CHAT_VIDEO_MAX_BYTES);
+            isValidVideoUpload(fileName, upload, STORAGE_LIMITS.CHAT_VIDEO_MAX_BYTES) ||
+            isValidAudioUpload(fileName, upload, STORAGE_LIMITS.CHAT_AUDIO_MAX_BYTES);
           return okMedia && hasValidMetadata(senderId, upload?.metadata);
         }
         if (op === 'update') {
@@ -919,6 +936,25 @@ test('Req 8 & Admin/Chat Boundaries: Blocks path manipulation/traversal, blocked
       op: 'create',
       path: 'users/athlete1/private/video_disallowed.mp4',
       upload: { contentType: 'video/mp4', size: 5 * 1024 * 1024 },
+    }),
+    false
+  );
+  // Voice notes allowed in conversation folders, disallowed in private user folders
+  assert.equal(
+    storage.evaluate({
+      auth: athlete1,
+      op: 'create',
+      path: 'conversations/athlete1_trainerA/athlete1/audio_note.weba',
+      upload: { contentType: 'audio/webm', size: 95_000 },
+    }),
+    true
+  );
+  assert.equal(
+    storage.evaluate({
+      auth: athlete1,
+      op: 'create',
+      path: 'users/athlete1/private/audio_disallowed.weba',
+      upload: { contentType: 'audio/webm', size: 95_000 },
     }),
     false
   );
